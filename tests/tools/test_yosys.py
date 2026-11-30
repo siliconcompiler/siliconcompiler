@@ -765,6 +765,48 @@ def test_registers_counts_every_instance(heartbeat_design):
     assert node.project.get("metric", "registers", step="synthesis", index="0") == 35
 
 
+@pytest.mark.parametrize("stat,cellarea", [
+    ({"num_cells": 2, "area": 2.128}, 2.128),
+    ({"num_cells": 0}, 0.0),
+    ({"num_cells": 2}, None)])
+def test_cellarea_from_stat(heartbeat_design, stat, cellarea):
+    '''cellarea is stat's area, or 0 with no cells, since stat leaves a zero area out.'''
+    node = _asic_synthesis_node(heartbeat_design)
+    with node.runtime():
+        assert node.setup() is True
+        open(node.task.get_logpath("exe"), "w").close()
+        os.makedirs("reports")
+        with open("reports/stat.json", "w") as f:
+            json.dump({"design": stat}, f)
+
+        node.task._synthesis_post_process()
+
+    assert node.project.get("metric", "cellarea", step="synthesis", index="0") == cellarea
+
+
+@pytest.mark.eda
+@pytest.mark.quick
+@pytest.mark.timeout(300)
+def test_asic_synthesis_without_cells():
+    '''A design that is only wiring synthesizes to no cells and records zero cell area.'''
+    with open("bitrev.v", "w") as f:
+        f.write("module bitrev (input [3:0] a, output [3:0] y);\n"
+                "    assign y = {a[0], a[1], a[2], a[3]};\n"
+                "endmodule\n")
+
+    design = Design("bitrev")
+    design.set_dataroot("bitrev", os.path.abspath("."))
+    with design.active_fileset("rtl"), design.active_dataroot("bitrev"):
+        design.set_topmodule("bitrev")
+        design.add_file("bitrev.v")
+
+    _run_asic_synthesis(design, use_slang=True)
+
+    proj = ASIC.from_manifest(filepath="build/bitrev/job0/synthesis/0/outputs/bitrev.pkg.json")
+    assert proj.get("metric", "cells", step="synthesis", index="0") == 0
+    assert proj.get("metric", "cellarea", step="synthesis", index="0") == 0
+
+
 @pytest.mark.parametrize("args", [["-c", "sc_synth_asic.tcl"], ["-C", "-c", "sc_synth_asic.tcl"]])
 def test_yosys_replay_modes(args):
     """replay.sh --shell adds -C once, so yosys enters its Tcl shell when the script ends."""
