@@ -405,8 +405,12 @@ class YosysTask(Task):
                 if "design" in metrics:
                     metrics = metrics["design"]
 
+                # stat leaves area out when it is zero, so no cells means no area
                 if "area" in metrics:
                     self.record_metric("cellarea", float(metrics["area"]),
+                                       source_file=stat_json, source_unit="um^2")
+                elif metrics.get("num_cells") == 0:
+                    self.record_metric("cellarea", 0.0,
                                        source_file=stat_json, source_unit="um^2")
                 if "num_cells" in metrics:
                     self.record_metric("cells", metrics["num_cells"],
