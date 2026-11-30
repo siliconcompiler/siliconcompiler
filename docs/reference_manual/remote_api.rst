@@ -83,7 +83,7 @@ OAuth
 
 P-256
   The elliptic curve also named secp256r1, defined in `NIST SP 800-186
-  <https://doi.org/10.6028/NIST.SP.800-186>`__.
+  <https://csrc.nist.gov/pubs/sp/800/186/final>`__.
 
 PDK
   A process design kit; see :term:`PDK`.
