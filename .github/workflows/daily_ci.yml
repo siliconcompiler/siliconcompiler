@@ -71,6 +71,63 @@ jobs:
           path: .sc/cache
           retention-days: 1
 
+  # sbt fetches itself and every jar a Chisel build needs from Maven Central,
+  # which answers GitHub's runners with HTTP 429 when many ask at once -- as
+  # each test job that drew a chisel test did, from an empty cache. Fetch them
+  # once per sbt version and template instead, into the actions cache the test
+  # jobs restore. A failed fetch is not saved, so a partial cache never takes
+  # the key, and does not fail the run: the tests fetch whatever is missing.
+  #
+  # The chisel task keeps coursier's cache in [option,cachedir]/tools/chisel,
+  # which SCTESTCACHE puts at .sc/cache/tools/chisel. The path stays relative,
+  # as the test durations path does, so every job hashes it to one version.
+  chisel_cache:
+    name: Generate chisel cache
+    needs: docker_image
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ needs.docker_image.outputs.sc_tool }}
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+
+    steps:
+      - name: Checkout SiliconCompiler
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Cache key
+        id: key
+        run: |
+          sbt=$(python3 siliconcompiler/toolscripts/_tools.py --tool chisel --field version)
+          echo "key=chisel-$sbt-${{ hashFiles('siliconcompiler/tools/chisel/template/build.sbt') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Look up cache
+        id: lookup
+        uses: actions/cache/restore@v6
+        with:
+          path: .sc/cache/tools/chisel
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+
+      - name: Fetch
+        id: fetch
+        if: steps.lookup.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 -m venv .venv
+          . .venv/bin/activate
+          python3 -m pip install .
+          python3 .github/workflows/bin/generate_chisel_cache.py
+
+      - name: Save cache
+        if: steps.fetch.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: .sc/cache/tools/chisel
+          key: ${{ steps.key.outputs.key }}
+
   # The test suite is split across runners by measured duration rather than run
   # with xdist inside one runner. The runners are 2 physical cores, so N xdist
   # workers oversubscribe them: detailed routing in test_py_padring measured 4x
@@ -98,7 +155,7 @@ jobs:
           echo 'pythons=["3.10","3.11","3.12","3.13","3.14"]' >> $GITHUB_OUTPUT
 
   daily_tests_job:
-    needs: [cache, docker_image, test_setup]
+    needs: [cache, chisel_cache, docker_image, test_setup]
     timeout-minutes: 150
     runs-on: ubuntu-24.04 # Match ubuntu version with container
     container:
@@ -138,6 +195,15 @@ jobs:
         with:
           name: scpackage-daily-cache
           path: ${{ env.SCTESTCACHE }}
+
+      # Falls back to the newest chisel cache when this run's fetch failed: a
+      # previous sbt version's still holds every Chisel jar.
+      - name: Restore chisel cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .sc/cache/tools/chisel
+          key: ${{ needs.chisel_cache.outputs.key }}
+          restore-keys: chisel-
 
       # Balances the groups by last run's measured times. Missing on the first
       # run, where pytest-split falls back to splitting by test count.
