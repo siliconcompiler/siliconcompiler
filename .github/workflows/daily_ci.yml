@@ -156,6 +156,11 @@ jobs:
 
   daily_tests_job:
     needs: [cache, chisel_cache, docker_image, test_setup]
+    # The chisel cache only spares the tests a download, so its job failing must
+    # not skip them.
+    if: >-
+      ${{ !cancelled() && needs.cache.result == 'success'
+      && needs.docker_image.result == 'success' && needs.test_setup.result == 'success' }}
     timeout-minutes: 150
     runs-on: ubuntu-24.04 # Match ubuntu version with container
     container:
@@ -196,13 +201,14 @@ jobs:
           name: scpackage-daily-cache
           path: ${{ env.SCTESTCACHE }}
 
-      # Falls back to the newest chisel cache when this run's fetch failed: a
-      # previous sbt version's still holds every Chisel jar.
+      # Falls back to the newest chisel cache when this run's fetch failed, or
+      # its job did and left no key: a previous sbt version's still holds every
+      # Chisel jar.
       - name: Restore chisel cache
         uses: actions/cache/restore@v6
         with:
           path: .sc/cache/tools/chisel
-          key: ${{ needs.chisel_cache.outputs.key }}
+          key: ${{ needs.chisel_cache.outputs.key || 'chisel-' }}
           restore-keys: chisel-
 
       # Balances the groups by last run's measured times. Missing on the first
