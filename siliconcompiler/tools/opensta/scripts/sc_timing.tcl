@@ -290,7 +290,7 @@ if { [sc_cfg_tool_task_check_in_list design_stats var reports] } {
     close $fid
 
     set net_fanouts []
-    foreach net [get_nets -hierarchical *] {
+    foreach net [get_nets -quiet -hierarchical *] {
         set loads 0
         foreach pin [get_pins -quiet -of_objects $net] {
             if { [get_property $pin direction] == "input" } {
@@ -313,14 +313,14 @@ if { [sc_cfg_tool_task_check_in_list design_stats var reports] } {
     sc_report_banner "Design statistics"
 }
 puts "$PREFIX cells"
-puts [llength [get_cells *]]
+puts [llength [get_cells -quiet *]]
 
 puts "$PREFIX cellarea"
 puts [sc_design_area]
 
 # get number of nets in design
 puts "$PREFIX nets"
-puts [llength [get_nets *]]
+puts [llength [get_nets -quiet *]]
 
 # get number of registers
 puts "$PREFIX registers"
@@ -329,7 +329,7 @@ puts [llength [all_registers]]
 # get number of buffers
 set bufs 0
 set invs 0
-foreach inst [get_cells -hierarchical *] {
+foreach inst [get_cells -quiet -hierarchical *] {
     set cell [$inst cell]
     if { $cell == "NULL" } {
         continue
@@ -350,7 +350,7 @@ puts "$PREFIX inverters"
 puts $invs
 
 puts "$PREFIX pins"
-puts [llength [get_ports *]]
+puts [llength [get_ports -quiet *]]
 
 # get number of unconstrained endpoints
 if { [sc_cfg_tool_task_check_in_list unconstrained var reports] } {

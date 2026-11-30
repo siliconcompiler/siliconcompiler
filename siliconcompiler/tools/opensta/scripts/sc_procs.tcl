@@ -53,7 +53,7 @@ proc sc_count_logic_depth { args } {
 
 proc sc_design_area { } {
     set area 0
-    foreach inst [get_cells -hierarchical *] {
+    foreach inst [get_cells -quiet -hierarchical *] {
         set lib_cell [$inst liberty_cell]
         if { $lib_cell != "NULL" } {
             set area [expr { $area + [get_property $lib_cell area] }]

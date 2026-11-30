@@ -717,3 +717,79 @@ def test_opensta_replay_modes():
     """replay.sh --shell drops -exit, leaving sta at its prompt once the step ends."""
     assert timing.TimingTask().replay_modes(["-no_init", "sc_timing.tcl", "-exit"]) == {
         "shell": ["-no_init", "sc_timing.tcl"]}
+
+
+@pytest.mark.eda
+@pytest.mark.quick
+@pytest.mark.timeout(300)
+def test_opensta_design_without_cells():
+    '''A netlist with no cells times cleanly and records zero cells and area.
+
+    get_cells warns when its pattern matches nothing, and that warning used to
+    land between the cells tag and its value, so post_process read it as the
+    value and failed on int('').
+    '''
+    with open("feedthrough.vg", "w") as f:
+        f.write("module feedthrough (a, y);\n"
+                "  input a;\n"
+                "  output y;\n"
+                "  assign y = a;\n"
+                "endmodule\n")
+
+    design = Design("feedthrough")
+    with design.active_fileset("rtl"):
+        design.set_topmodule("feedthrough")
+        design.add_file(os.path.abspath("feedthrough.vg"))
+    proj = ASIC(design)
+    proj.add_fileset("rtl")
+    freepdk45_demo(proj)
+
+    flow = Flowgraph("timing")
+    flow.node("opensta", timing.TimingTask())
+    proj.set_flow(flow)
+
+    assert proj.run()
+
+    history = proj.history("job0")
+    assert history.get("metric", "cells", step="opensta", index="0") == 0
+    assert history.get("metric", "cellarea", step="opensta", index="0") == 0
+    assert history.get("metric", "pins", step="opensta", index="0") == 2
+
+    with open(os.path.join("build", "feedthrough", "job0", "opensta", "0",
+                           "opensta.log")) as log:
+        assert "not found" not in log.read()
+
+
+def test_opensta_post_process_skips_lines_before_value():
+    '''A line between a metric tag and its value is not read as the value.'''
+    proj = ASIC(Design("testdesign"))
+    with proj.design.active_fileset("rtl"):
+        proj.design.set_topmodule("top")
+    proj.add_fileset("rtl")
+    freepdk45_demo(proj)
+
+    flow = Flowgraph("testflow")
+    flow.node("timing", timing.TimingTask())
+    proj.set_flow(flow)
+
+    node = SchedulerNode(proj, "timing", "0")
+    with node.runtime():
+        assert node.setup() is True
+        with open(node.task.get_logpath("exe"), "w") as f:
+            f.write("SC_METRIC: cells\n"
+                    "Warning 349: sc_timing.tcl line 316, instance '*' not found.\n"
+                    "0\n"
+                    "SC_METRIC: cellarea\n"
+                    "Warning 349: sc_procs.tcl line 56, instance '*' not found.\n"
+                    "0\n"
+                    "SC_METRIC: nets\n"
+                    "Warning 361: sc_timing.tcl line 323, net '*' not found.\n"
+                    "12\n"
+                    "SC_METRIC: pins\n"
+                    "4\n")
+        node.task.post_process()
+
+    assert proj.get("metric", "cells", step="timing", index="0") == 0
+    assert proj.get("metric", "cellarea", step="timing", index="0") == 0
+    assert proj.get("metric", "nets", step="timing", index="0") == 12
+    assert proj.get("metric", "pins", step="timing", index="0") == 4
