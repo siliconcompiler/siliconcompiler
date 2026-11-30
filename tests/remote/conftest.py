@@ -472,15 +472,19 @@ def server_client(server):
 @pytest.fixture
 def live_server(server):
     '''The server on a real socket and thread, for the real client.'''
+    import socket
     import threading
 
     from werkzeug.serving import make_server
 
-    httpd = make_server("127.0.0.1", 0, server, threaded=True)
+    # Bound here and handed over, because make_server's own bind names the
+    # server by a reverse lookup of the address, which stalls on macOS runners.
+    with socket.create_server(("127.0.0.1", 0)) as sock:
+        httpd = make_server("127.0.0.1", 0, server, threaded=True, fd=sock.fileno())
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{httpd.server_port}"
+        yield f"http://127.0.0.1:{httpd.port}"
     finally:
         httpd.shutdown()
         thread.join(timeout=10)
