@@ -3,6 +3,7 @@ import logging
 import pytest
 import re
 import shutil
+import socketserver
 import subprocess
 import sys
 import threading
@@ -10,7 +11,7 @@ import threading
 import os.path
 
 from git import Repo, Actor
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 from urllib.parse import urlparse
@@ -549,8 +550,10 @@ def auth_probe():
             pass
 
     # Threaded, with daemon threads: a handler left mid-request must never be
-    # able to wedge shutdown and take the whole test with it.
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    # able to wedge shutdown and take the whole test with it. Not
+    # ThreadingHTTPServer, whose bind looks the address up and stalls on macOS
+    # runners.
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
