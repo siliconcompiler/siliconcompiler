@@ -13,13 +13,14 @@ import re
 
 from typing import Any, Dict, NamedTuple, Optional
 
-import flask
-
 __all__ = ["ERRORS", "OAuthError", "ProblemError", "own_origin", "problem", "reorigin"]
 
 
 def own_origin() -> str:
     '''The first public origin, else this request's host; empty outside a request.'''
+    # Imported here so the registry loads without the "server" extra, as the docs do.
+    import flask
+
     if not flask.has_request_context():
         return ""
     origins = flask.current_app.config["SC_PUBLIC_ORIGINS"]
