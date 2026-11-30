@@ -272,7 +272,9 @@ class TimingTaskBase(OpenSTATask):
             metric = None
             for line in f:
                 metricmatch = re.search(r'^SC_METRIC:\s+(\w+)', line)
-                value = re.search(r'(\d*\.?\d)*', line)
+                # A value line starts with a number; anything else between a
+                # metric tag and its value, such as a tool warning, is skipped.
+                value = re.match(r'\d*\.?\d+', line)
                 fmax = re.search(r'fmax = (\d*\.?\d*)', line)
                 tns = re.search(r'^tns (.*)', line)
                 slack = re.search(r'^worst slack (.*)', line)
@@ -303,10 +305,11 @@ class TimingTaskBase(OpenSTATask):
 
                             metric = None
                     elif metric == 'cellarea':
-                        self.record_metric("cellarea", float(value.group(0)),
-                                           source_file=self.__report_map("cellarea"),
-                                           source_unit="um^2")
-                        metric = None
+                        if value:
+                            self.record_metric("cellarea", float(value.group(0)),
+                                               source_file=self.__report_map("cellarea"),
+                                               source_unit="um^2")
+                            metric = None
                     elif metric in ('logicdepth',
                                     'cells',
                                     'nets',
@@ -317,9 +320,10 @@ class TimingTaskBase(OpenSTATask):
                                     'pins',
                                     'setuppaths',
                                     'holdpaths'):
-                        self.record_metric(metric, int(value.group(0)),
-                                           source_file=self.__report_map(metric))
-                        metric = None
+                        if value:
+                            self.record_metric(metric, int(value.group(0)),
+                                               source_file=self.__report_map(metric))
+                            metric = None
                     elif metric in ('holdslack', 'setupslack'):
                         if slack:
                             self.record_metric(metric, float(slack.group(1).split()[-1]),
