@@ -367,8 +367,8 @@ def _blocked_account():
          "session": {"kind": "ci", "scope": "jobs:read", "device_id": None,
                      "access_expires_at": "a", "refresh_expires_at": None,
                      "session_expires_at": "s"},
-         "usage": {"concurrent_jobs": 0}},
-        ["Session: ci", "it cannot refresh"], ["on device"], 0, id="ci-session"),
+         "usage": {"concurrent_jobs": 0, "compute_seconds": {}, "license_seconds": {}}},
+        ["Session: ci", "it cannot refresh"], ["on device", "Compute:"], 0, id="ci-session"),
     pytest.param(
         {"id": EVIL, "issuer": EVIL, "can_submit": False, "blocked_type": EVIL,
          "session": {"kind": EVIL, "scope": EVIL, "device_id": EVIL,

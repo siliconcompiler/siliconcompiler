@@ -1195,6 +1195,9 @@ the server decides again at every gate.
   ``used`` (this window), ``total`` (all time, or ``null``), ``limit``,
   ``window`` and ``resets_at``. ``license_seconds`` is a map of that shape per
   tool, and ``{}`` conforms: a server that meters no licences sends it.
+  ``compute_seconds`` is ``{}`` where the server meters no compute, as one whose
+  scheduler keeps no accounting does, and a client MUST read ``{}`` as not
+  metered, never as none used.
 * **can_submit** is ``false`` for exactly two causes, named by
   ``blocked_type``: an unaccepted ``service`` document
   (``terms-not-accepted``), or an account not yet provisioned to run jobs here
