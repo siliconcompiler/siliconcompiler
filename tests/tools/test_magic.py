@@ -56,3 +56,38 @@ def test_drc_reports_error_outside_cell_bbox(datadir):
 
     assert proj.run()
     assert proj.history("job0").get('metric', 'drcs', step='drc', index='0') == 1
+
+    with open(proj.find_result("drc", step="drc", directory="reports")) as f:
+        assert " 6.100 0.000 6.140 5.000" in f.read().splitlines()
+
+
+def test_drc_parameter_drcmargin():
+    task = drc.DRCTask()
+    assert task.get("var", "drc_margin") == 100
+    task.set_magic_drcmargin(10)
+    assert task.get("var", "drc_margin") == 10
+    task.set_magic_drcmargin(0.5, step='drc', index='1')
+    assert task.get("var", "drc_margin", step='drc', index='1') == 0.5
+    assert task.get("var", "drc_margin") == 10
+
+
+@pytest.mark.eda
+@pytest.mark.quick
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("margin,drcs", [(0, 0), (0.04, 1)])
+def test_drc_margin_limits_reported_area(datadir, margin, drcs):
+    # The width error of magic_edge_violation.gds lies 0.04um past the cell's
+    # bounding box: a margin of 0 only queries the bounding box and misses it.
+    design = Design("edge_violation")
+    with design.active_fileset("layout"):
+        design.set_topmodule("edge_violation")
+        design.add_file(os.path.join(datadir, "magic_edge_violation.gds"))
+
+    proj = ASIC(design)
+    proj.add_fileset("layout")
+    skywater130_demo(proj)
+    proj.set_flow(DRCFlow(tool="magic"))
+    drc.DRCTask.find_task(proj).set_magic_drcmargin(margin)
+
+    assert proj.run()
+    assert proj.history("job0").get('metric', 'drcs', step='drc', index='0') == drcs

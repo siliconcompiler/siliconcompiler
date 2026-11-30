@@ -48,9 +48,9 @@ drc euclidean on
 drc style drc(full)
 drc check
 # drc listall only reports errors inside the box; error areas can extend past
-# the cell boundary (e.g. width violations on the outermost shapes), so query a
-# region larger than the cell
-box grow c 100um
+# the cell boundary by up to the DRC halo (largest rule distance), e.g. width
+# violations on the outermost shapes, so query a region larger than the cell
+box grow c [sc_cfg_tool_task_get var drc_margin]um
 set drcresult [drc listall why]
 set count 0
 puts $fout "$sc_topmodule"
