@@ -41,7 +41,7 @@ if [ ! -z ${PREFIX} ]; then
     args=--prefix="$PREFIX"
 fi
 
-wget https://ftp.wayne.edu/gnu/help2man/help2man-1.43.3.tar.gz
+wget https://ftp.gnu.org/gnu/help2man/help2man-1.43.3.tar.gz
 tar xvf help2man-1.43.3.tar.gz
 cd help2man-1.43.3
 
