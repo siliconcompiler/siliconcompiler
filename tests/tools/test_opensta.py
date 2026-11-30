@@ -723,12 +723,8 @@ def test_opensta_replay_modes():
 @pytest.mark.quick
 @pytest.mark.timeout(300)
 def test_opensta_design_without_cells():
-    '''A netlist with no cells times cleanly and records zero cells and area.
-
-    get_cells warns when its pattern matches nothing, and that warning used to
-    land between the cells tag and its value, so post_process read it as the
-    value and failed on int('').
-    '''
+    '''A netlist with no cells records zero cells and cell area, rather than reading
+    get_cells' "not found" warning as the value and failing on int('').'''
     with open("feedthrough.vg", "w") as f:
         f.write("module feedthrough (a, y);\n"
                 "  input a;\n"
