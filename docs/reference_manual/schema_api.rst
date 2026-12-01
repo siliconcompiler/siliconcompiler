@@ -157,6 +157,10 @@ Mixins that extend :class:`.PDK`.
     :members:
     :show-inheritance:
 
+.. autoclass:: siliconcompiler.tools.magic.MagicPDK
+    :members:
+    :show-inheritance:
+
 FPGADevice mixins
 ^^^^^^^^^^^^^^^^^^
 

@@ -9,7 +9,35 @@ Installation: https://github.com/RTimothyEdwards/magic
 Sources: https://github.com/RTimothyEdwards/magic
 '''
 
-from siliconcompiler import Task
+from siliconcompiler import PDK, Task
+
+
+class MagicPDK(PDK):
+    """
+    Schema for defining technology-specific parameters for the Magic tool.
+
+    This class extends the base PDK to manage settings related to Magic,
+    such as the margin used when collecting DRC errors.
+    """
+    def __init__(self):
+        super().__init__()
+
+        self.define_tool_parameter("magic", "drc_margin", "float<0.0..>",
+                                   "Distance in microns to grow the cell box when collecting "
+                                   "DRC errors. Error areas can extend past the cell boundary "
+                                   "by up to the DRC halo (largest rule distance) of the tech, "
+                                   "so this should be at least that distance.",
+                                   unit="um")
+
+    def set_magic_drcmargin(self, margin: float):
+        """
+        Sets the distance to grow the cell box when collecting DRC errors.
+
+        Args:
+            margin (float): The distance in microns; should be at least the DRC halo
+                (largest rule distance) of the tech.
+        """
+        self.set("tool", "magic", "drc_margin", margin)
 
 
 class MagicTask(Task):
