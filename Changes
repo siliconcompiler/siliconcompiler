@@ -8,6 +8,22 @@ The changes in each SiliconCompiler release version are described below. Commit
 version shown in (). Where applicable, the contributors that suggested a given
 feature are shown in [].
 
+SiliconCompiler 0.39.1 (2026-12-01)
+=========================================
+
+**Minor:**
+
+ * Fixed nodes run under Slurm counting against the cores of the machine running the flow, which made them run one at a time; `[option,scheduler,maxnodes]` still limits them.
+ * Fixed files already in a run's collection being fetched again from their dataroot, which logged failed downloads on a remote node and failed the testcase written when that node failed.
+ * Fixed a remote run fetching and uploading a design dependency's `python+` dataroot, which failed without access to its repository, rather than sending it as a remote source as it already did a PDK's.
+ * Changed a remote run refused for missing grants to list them all and open one page that asks for every one, rather than refusing once per grant, and an `upload-forbidden` job error to open the resource's page as well.
+
+ * Tools:
+
+  * magic: added `MagicPDK` and its `set_magic_drcmargin`, the distance past the cell's bounding box that DRC errors are collected from, so a PDK that sets it no longer misses errors at the cell's edge.
+  * opensta: fixed timing failing on a design with no cells.
+  * yosys: recorded `cellarea` as 0, rather than leaving it unset, when synthesis leaves no cells.
+
 SiliconCompiler 0.39.0 (2026-11-19)
 =========================================
 
