@@ -47,6 +47,13 @@ select top cell
 drc euclidean on
 drc style drc(full)
 drc check
+# drc listall only reports errors inside the box; error areas can extend past
+# the cell boundary by up to the DRC halo (largest rule distance), e.g. width
+# violations on the outermost shapes, so grow the box by the margin when set
+set sc_drc_margin [sc_cfg_tool_task_get var drc_margin]
+if { $sc_drc_margin != "" } {
+    box grow c ${sc_drc_margin}um
+}
 set drcresult [drc listall why]
 set count 0
 puts $fout "$sc_topmodule"
