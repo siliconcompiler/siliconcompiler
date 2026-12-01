@@ -2,7 +2,7 @@ import pytest
 
 from siliconcompiler import Flowgraph
 from siliconcompiler.scheduler import SchedulerNode
-from siliconcompiler.tools.magic import drc, extspice
+from siliconcompiler.tools.magic import MagicPDK, drc, extspice
 
 
 @pytest.mark.eda
@@ -31,3 +31,10 @@ def test_extspice_version(asic_gcd):
     with node.runtime():
         assert node.setup() is True
         assert node.task.check_exe_version(node.task.get_exe_version()) is True
+
+
+def test_magic_pdk_set_drcmargin():
+    pdk = MagicPDK()
+    assert pdk.get("tool", "magic", "drc_margin") is None
+    pdk.set_magic_drcmargin(19.66)
+    assert pdk.get("tool", "magic", "drc_margin") == 19.66
