@@ -28,6 +28,7 @@ jobs:
 
     outputs:
       version: ${{ steps.version.outputs.version }}
+      windows: ${{ steps.version.outputs.windows }}
 
     steps:
       - uses: actions/checkout@v7
@@ -36,14 +37,23 @@ jobs:
         id: version
         shell: bash
         run: |
-          echo "version=$(python3 siliconcompiler/toolscripts/_tools.py --tool klayout --field version)" >> $GITHUB_OUTPUT
+          version=$(python3 siliconcompiler/toolscripts/_tools.py --tool klayout --field version)
+          windows=$version
+          # KLayout posts Windows builds days after the Linux ones; until the
+          # pinned version's zip is up, use the newest one that is.
+          if ! curl -sfI -o /dev/null "https://www.klayout.org/downloads/Windows/klayout-$version-win64.zip"; then
+            windows=$(curl -sf https://www.klayout.de/build.html | grep -oE 'klayout-[0-9.]+-win64\.zip' | sed -E 's/klayout-(.*)-win64\.zip/\1/' | sort -uV | tail -1)
+            echo "::warning::klayout $version has no Windows build yet, using $windows"
+          fi
+          echo "version=$version" >> $GITHUB_OUTPUT
+          echo "windows=$windows" >> $GITHUB_OUTPUT
 
       - uses: actions/cache@v6
         id: cache
         with:
           path: |
             klayout/*
-          key: klayout-${{ steps.version.outputs.version }}
+          key: klayout-${{ steps.version.outputs.version }}-win${{ steps.version.outputs.windows }}
           enableCrossOsArchive: true
 
       - name: Download
@@ -51,7 +61,7 @@ jobs:
         run: |
           mkdir -p klayout
           wget -O klayout/klayout.deb "https://www.klayout.org/downloads/Ubuntu-22/klayout_${{ steps.version.outputs.version }}-1_amd64.deb"
-          wget -O klayout/klayout.zip "https://www.klayout.org/downloads/Windows/klayout-${{ steps.version.outputs.version }}-win64.zip"
+          wget -O klayout/klayout.zip "https://www.klayout.org/downloads/Windows/klayout-${{ steps.version.outputs.windows }}-win64.zip"
 
   build_wheel:
     name: Wheel siliconcompiler
@@ -91,7 +101,7 @@ jobs:
       with:
         path: |
           klayout/*
-        key: klayout-${{ needs.klayout_cache.outputs.version }}
+        key: klayout-${{ needs.klayout_cache.outputs.version }}-win${{ needs.klayout_cache.outputs.windows }}
         fail-on-cache-miss: true
         enableCrossOsArchive: true
 
@@ -107,7 +117,7 @@ jobs:
       run: |
         choco install -y graphviz
         7z x klayout/klayout.zip
-        xcopy /E klayout-${{ needs.klayout_cache.outputs.version }}-win64 "C:\Program Files (x86)\KLayout\"
+        xcopy /E klayout-${{ needs.klayout_cache.outputs.windows }}-win64 "C:\Program Files (x86)\KLayout\"
 
     - name: Setup env (macOS)
       if: matrix.platform.os == 'macos-latest'
