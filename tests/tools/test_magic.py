@@ -4,7 +4,7 @@ import os.path
 
 from lambdapdk.sky130 import Sky130PDK
 
-from siliconcompiler import ASIC, Design, Flowgraph
+from siliconcompiler import ASIC, PDK, Design, Flowgraph
 from siliconcompiler.flows.drcflow import DRCFlow
 from siliconcompiler.scheduler import SchedulerNode
 from siliconcompiler.targets import skywater130_demo
@@ -27,8 +27,8 @@ def _edge_violation_project(datadir, pdk_margin=None):
     proj = ASIC(design)
     proj.add_fileset("layout")
     pdk = _MagicSky130PDK()
-    if pdk_margin is not None:
-        pdk.set_magic_drcmargin(pdk_margin)
+    # Always set, so a margin from the PDK package itself cannot leak in.
+    pdk.set_magic_drcmargin(pdk_margin)
     proj.set_pdk(pdk)
     skywater130_demo(proj)
     proj.set_flow(DRCFlow(tool="magic"))
@@ -113,7 +113,7 @@ def test_drc_setup_drcmargin_pdk_without_magic(datadir):
 
     proj = ASIC(design)
     proj.add_fileset("layout")
-    skywater130_demo(proj)
+    proj.set_pdk(PDK("nomagic"))
     proj.set_flow(DRCFlow(tool="magic"))
 
     node = SchedulerNode(proj, "drc", "0")
