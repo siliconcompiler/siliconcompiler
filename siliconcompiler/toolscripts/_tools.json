@@ -609,7 +609,7 @@
   },
   "bitwuzla": {
     "git-url": "https://github.com/bitwuzla/bitwuzla.git",
-    "git-commit": "0.11.0",
+    "git-commit": "0.11.1",
     "version-prefix": "",
     "auto-update": true
   },
