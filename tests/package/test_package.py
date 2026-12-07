@@ -562,6 +562,27 @@ def test_init_with_env_project():
     assert isinstance(resolver.logger, logging.Logger)
 
 
+def test_init_with_env_project_leaves_process_env(monkeypatch):
+    """Each project expands with its own [option,env] without writing os.environ, which another
+    thread may be reading: swapping it in and out raised KeyError on threads."""
+    monkeypatch.setenv("FILE_PATH", "process")
+    first = Project("first")
+    first.set("option", "env", "FILE_PATH", "first")
+    second = Project("second")
+    second.set("option", "env", "FILE_PATH", "second")
+
+    def write(*args):
+        raise AssertionError(f"os.environ written: {args[1:]}")
+
+    with monkeypatch.context() as m:
+        m.setattr(type(os.environ), "__setitem__", write)
+        m.setattr(type(os.environ), "__delitem__", write)
+
+        assert Resolver("testpath", first, "source://${FILE_PATH}").urlpath == "first"
+        assert Resolver("testpath", second, "source://${FILE_PATH}").urlpath == "second"
+        assert Resolver("testpath", None, "source://${FILE_PATH}").urlpath == "process"
+
+
 def test_resolve():
     resolver = Resolver("testpath", Project("testproj"), "source://this")
     with pytest.raises(NotImplementedError, match=r"^child class must implement this$"):

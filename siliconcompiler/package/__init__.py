@@ -31,7 +31,7 @@ from siliconcompiler.package.cache import PathCache, DataRootResolutionError, \
     PermanentResolutionError
 from siliconcompiler.utils import ConfigCommand, default_tokens_file, get_plugins, \
     tarfile_module
-from siliconcompiler.utils.paths import cwdirsafe, datarootdir
+from siliconcompiler.utils.paths import cwdirsafe, datarootdir, expand_env
 from siliconcompiler.utils.multiprocessing import MPManager, FileLockTimeout, \
     get_file_lock
 
@@ -656,20 +656,14 @@ class Resolver:
 
     def __resolve_env(self, path: str) -> str:
         """Expands environment variables and user home directory in a path."""
-        env_save = os.environ.copy()
+        schema_env = {}
+        if self.root and self.root.valid("option", "env"):
+            for env in self.root.getkeys('option', 'env'):
+                value = self.root.get('option', 'env', env)
+                if value is not None:
+                    schema_env[env] = value
 
-        if self.root:
-            schema_env = {}
-            if self.root.valid("option", "env"):
-                for env in self.root.getkeys('option', 'env'):
-                    schema_env[env] = self.root.get('option', 'env', env)
-            os.environ.update(schema_env)
-
-        path = os.path.expandvars(path)
-        path = os.path.expanduser(path)
-        os.environ.clear()
-        os.environ.update(env_save)
-        return path
+        return expand_env(path, schema_env)
 
 
 class RemoteResolver(Resolver):

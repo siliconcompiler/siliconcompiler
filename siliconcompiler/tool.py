@@ -898,7 +898,8 @@ class Task(NamedSchema, PathSchema, DocsSchema):
                               stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT,
                               universal_newlines=True,
-                              cwd=workdir)
+                              cwd=workdir,
+                              env={**os.environ, **self.get_runtime_environmental_variables()})
 
         if proc.returncode != 0:
             self.logger.warning(f"Version check on '{exe_base}' ended with "

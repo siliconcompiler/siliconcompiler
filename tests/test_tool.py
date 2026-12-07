@@ -865,6 +865,8 @@ def test_get_exe_version(running_node, monkeypatch, caplog):
 
     assert running_node.project.set('tool', 'builtin', 'task', 'nop', 'exe', 'testexe')
     assert running_node.project.set('tool', 'builtin', 'task', 'nop', 'vswitch', '-version')
+    assert running_node.project.set('tool', 'builtin', 'task', 'nop', 'env', 'CHECK', 'THIS')
+    monkeypatch.delenv("CHECK", raising=False)
 
     def dummy_get_exe(*args, **kwargs):
         return "found/exe"
@@ -872,6 +874,9 @@ def test_get_exe_version(running_node, monkeypatch, caplog):
 
     def dummy_run(cmdlist, **kwargs):
         assert cmdlist == ['found/exe', '-version']
+        # Handed to the tool, not written into this process's environment
+        assert kwargs["env"]["CHECK"] == "THIS"
+        assert "CHECK" not in os.environ
 
         class Ret:
             returncode = 0

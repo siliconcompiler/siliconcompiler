@@ -1126,6 +1126,9 @@ class SchedulerNode:
         This context manager saves the current `os.environ`, updates it
         with the task's runtime variables, yields control, and then
         restores the original environment upon exiting the context.
+
+        Only the node's own process may use this: os.environ is shared by every
+        thread, and another thread can be running a different project.
         """
         org_env = os.environ.copy()
         try:
@@ -1139,14 +1142,12 @@ class SchedulerNode:
         """Gets the path to the requested executable for this task.
 
         This method retrieves the executable path from the underlying task
-        object. It ensures that the task's specific runtime environment
-        variables are set before making the call.
+        object, searching the task's own runtime PATH.
 
         Returns:
             Optional[str]: The file path to the executable, or None if not found.
         """
-        with self.__set_env():
-            return self.__task.get_exe()
+        return self.__task.get_exe()
 
     def check_version(self, version: Optional[str] = None,
                       workdir: Optional[str] = None) -> Tuple[Optional[str], bool]:
@@ -1175,13 +1176,12 @@ class SchedulerNode:
         if self.__project.option.get_novercheck(step=self.__step, index=self.__index):
             return version, True
 
-        with self.__set_env():
-            if version is None:
-                version = self.__task.get_exe_version(workdir=workdir)
+        if version is None:
+            version = self.__task.get_exe_version(workdir=workdir)
 
-            check = self.__task.check_exe_version(version)
+        check = self.__task.check_exe_version(version)
 
-            return version, check
+        return version, check
 
     def execute(self) -> None:
         """
