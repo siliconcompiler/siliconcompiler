@@ -443,6 +443,49 @@
         "target": "skywater130_sky130hd"
     },
     {
+        "design": "fabulous",
+        "remote": false,
+        "target": "asap7_asap7sc7p5t_rvt"
+    },
+    {
+        "design": "fabulous",
+        "remote": false,
+        "target": "freepdk45_nangate45"
+    },
+    {
+        "design": "fabulous",
+        "remote": false,
+        "target": "gf180_gf180mcu_fd_sc_mcu7t5v0"
+    },
+    {
+        "design": "fabulous",
+        "remote": false,
+        "target": "gf180_gf180mcu_fd_sc_mcu9t5v0"
+    },
+    {
+        "cache": false,
+        "design": "fabulous",
+        "remote": false,
+        "skip": "Task ran out of memory",
+        "skip_class": "resource",
+        "target": "gt2n_6t_w31"
+    },
+    {
+        "design": "fabulous",
+        "remote": false,
+        "target": "icsprout55_ics55"
+    },
+    {
+        "design": "fabulous",
+        "remote": false,
+        "target": "ihp130_sg13g2_stdcell"
+    },
+    {
+        "design": "fabulous",
+        "remote": false,
+        "target": "skywater130_sky130hd"
+    },
+    {
         "design": "fazyrv",
         "remote": false,
         "target": "asap7_asap7sc7p5t_rvt"
@@ -637,6 +680,55 @@
     },
     {
         "design": "jpeg",
+        "remote": false,
+        "target": "skywater130_sky130hd"
+    },
+    {
+        "design": "mocarabe",
+        "remote": false,
+        "target": "asap7_asap7sc7p5t_rvt"
+    },
+    {
+        "design": "mocarabe",
+        "remote": false,
+        "target": "freepdk45_nangate45"
+    },
+    {
+        "design": "mocarabe",
+        "remote": false,
+        "target": "gf180_gf180mcu_fd_sc_mcu7t5v0"
+    },
+    {
+        "cache": false,
+        "design": "mocarabe",
+        "remote": false,
+        "skip": "Timed out on CI runner",
+        "skip_class": "resource",
+        "target": "gf180_gf180mcu_fd_sc_mcu9t5v0"
+    },
+    {
+        "cache": false,
+        "design": "mocarabe",
+        "remote": false,
+        "skip": "Task ran out of memory",
+        "skip_class": "resource",
+        "target": "gt2n_6t_w31"
+    },
+    {
+        "design": "mocarabe",
+        "remote": false,
+        "target": "icsprout55_ics55"
+    },
+    {
+        "cache": false,
+        "design": "mocarabe",
+        "remote": false,
+        "skip": "Timed out on CI runner",
+        "skip_class": "resource",
+        "target": "ihp130_sg13g2_stdcell"
+    },
+    {
+        "design": "mocarabe",
         "remote": false,
         "target": "skywater130_sky130hd"
     },
