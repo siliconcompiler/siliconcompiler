@@ -8,6 +8,7 @@ It also includes robust caching and locking mechanisms for handling remote data
 efficiently and safely in multi-process and multi-threaded environments.
 """
 import contextlib
+import contextvars
 import functools
 import importlib
 import json
@@ -64,6 +65,27 @@ if TYPE_CHECKING:
 #: :func:`urllib.parse.urlparse` only recognises a scheme that starts with a
 #: letter, so no source URI can ever resolve to this key.
 _RESOLVERS_POPULATED: str = "__populated__"
+
+_TASK_ENV: "contextvars.ContextVar[Dict[str, str]]" = contextvars.ContextVar("_TASK_ENV")
+
+
+@contextlib.contextmanager
+def task_environment(env: Dict[str, str]):
+    """
+    Resolves paths on this thread with a task's own variables on top of
+    [option,env], as the task's process will see them.
+
+    A context variable, not os.environ: every thread in the process shares
+    os.environ, and another thread can be resolving a different task's paths.
+
+    Args:
+        env (dict): The task's variables.
+    """
+    token = _TASK_ENV.set(env)
+    try:
+        yield
+    finally:
+        _TASK_ENV.reset(token)
 
 
 class Resolver:
@@ -662,6 +684,7 @@ class Resolver:
                 value = self.root.get('option', 'env', env)
                 if value is not None:
                     schema_env[env] = value
+        schema_env.update(_TASK_ENV.get({}))
 
         return expand_env(path, schema_env)
 

@@ -66,13 +66,20 @@ def expand_env(path: str, env: Mapping[str, str]) -> str:
 
     path = (_VARIABLE_NT if windows else _VARIABLE).sub(replace, path)
 
-    home = "USERPROFILE" if windows else "HOME"
-    seps = "\\/" if windows else "/"
-    if home in env and path[:1] == "~" and path[1:2] in ("", *seps):
-        if windows:
-            return env[home] + path[1:]
-        return (env[home].rstrip("/") + path[1:]) or "/"
-    return os.path.expanduser(path)
+    if path[:1] != "~" or path[1:2] not in ("", *("\\/" if windows else "/")):
+        # No leading ~, or ~user, which comes from the user database
+        return os.path.expanduser(path)
+    if windows:
+        home = lookup("USERPROFILE")
+        if home is None:
+            if lookup("HOMEPATH") is None:
+                return path
+            home = os.path.join(lookup("HOMEDRIVE") or "", lookup("HOMEPATH"))
+        return home + path[1:]
+    home = lookup("HOME")
+    if home is None:
+        return os.path.expanduser(path)
+    return (home.rstrip("/") + path[1:]) or "/"
 
 
 def cwdir(project: "Project") -> str:

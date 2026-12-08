@@ -175,6 +175,9 @@ def test_expand_env_overrides_process(monkeypatch):
     assert expand_env("~/x", env) == "/project_home/x"
 
 
-@pytest.mark.skipif(os.name != "nt", reason="variable names are case sensitive off Windows")
-def test_expand_env_windows_names_ignore_case():
+@pytest.mark.skipif(os.name != "nt", reason="Windows only")
+def test_expand_env_windows(monkeypatch):
+    """Names ignore case, and without USERPROFILE ~ is HOMEDRIVE and HOMEPATH."""
+    monkeypatch.delenv("USERPROFILE", raising=False)
     assert expand_env("%expand_var%", {"Expand_Var": "project"}) == "project"
+    assert expand_env("~/x", {"HOMEDRIVE": "D:", "HOMEPATH": "\\project"}) == "D:\\project/x"
