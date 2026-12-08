@@ -1,10 +1,85 @@
+import re
+
 import os.path
 
-from typing import Union, Optional, TYPE_CHECKING
+from typing import Mapping, Union, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from siliconcompiler.project import Project
     from siliconcompiler.schema import BaseSchema
+
+
+# The patterns os.path.expandvars uses on each platform.
+_VARIABLE = re.compile(r"\$(\w+|\{[^}]*\}?)", re.ASCII)
+_VARIABLE_NT = re.compile(r"'[^']*'?|%(%|[^%]*%?)|\$(\$|[-\w]+|\{[^}]*\}?)", re.ASCII)
+
+
+def expand_env(path: str, env: Mapping[str, str]) -> str:
+    """
+    Expands variables and a leading ``~`` in a path, as os.path.expandvars
+    and os.path.expanduser do, with ``env`` taking precedence over the process
+    environment.
+
+    A project's own variables are applied this way rather than by writing them
+    into os.environ, which every thread in the process shares: two projects
+    running on two threads can each set a different value.
+
+    Args:
+        path (str): The path to expand.
+        env (Mapping[str, str]): Variables that override the process environment.
+
+    Returns:
+        str: The expanded path. A variable that is set nowhere is left as it is.
+    """
+    windows = os.name == "nt"
+    if windows:
+        # Variable names are not case sensitive on Windows
+        env = {key.upper(): value for key, value in env.items()}
+
+    def lookup(name: str) -> Optional[str]:
+        if windows:
+            name = name.upper()
+        if name in env:
+            return env[name]
+        return os.environ.get(name)
+
+    def replace(match: "re.Match[str]") -> str:
+        if not match.lastindex:
+            # A '...' span, which Windows does not expand
+            return match[0]
+        name = match[match.lastindex]
+        if windows and match.lastindex == 1:
+            if name == "%":
+                return name
+            if not name.endswith("%"):
+                return match[0]
+            name = name[:-1]
+        else:
+            if name == "$":
+                return name
+            if name.startswith("{"):
+                if not name.endswith("}"):
+                    return match[0]
+                name = name[1:-1]
+        value = lookup(name)
+        return match[0] if value is None else value
+
+    path = (_VARIABLE_NT if windows else _VARIABLE).sub(replace, path)
+
+    if path[:1] != "~" or path[1:2] not in ("", *("\\/" if windows else "/")):
+        # No leading ~, or ~user, which comes from the user database
+        return os.path.expanduser(path)
+    if windows:
+        home = lookup("USERPROFILE")
+        if home is None:
+            if lookup("HOMEPATH") is None:
+                return path
+            home = os.path.join(lookup("HOMEDRIVE") or "", lookup("HOMEPATH"))
+        return home + path[1:]
+    home = lookup("HOME")
+    if home is None:
+        return os.path.expanduser(path)
+    return (home.rstrip("/") + path[1:]) or "/"
 
 
 def cwdir(project: "Project") -> str:

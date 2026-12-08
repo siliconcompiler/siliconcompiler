@@ -140,6 +140,10 @@ work, prefer one that removes code, then one that adds no new surface.
 - An example's entry script (`make.py` or `<dirname>.py`) **fails the docs
   build** unless its module docstring opens with a one-line summary and ends with
   a `Requires:` line naming its tools, such as `Requires: sby, yosys`.
+- Several projects can **run on threads in one process**, so never write
+  `os.environ` or call `os.chdir` to apply one project's settings: pass a mapping
+  (`env=` to a subprocess) or a path. Only a node's own process and the CLI entry
+  points may, at the sites `tests/docs/test_agents_md.py` lists.
 
 ## Running tests
 

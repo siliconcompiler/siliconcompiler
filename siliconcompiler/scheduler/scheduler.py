@@ -1364,7 +1364,7 @@ class Scheduler:
 
         For each local node, it:
         1.  Runs from within a temporary directory to avoid conflicts.
-        2.  Enters the node's specific runtime context (e.g., sets env vars).
+        2.  Enters the node's runtime context.
         3.  Tries to resolve the executable path. Logs an error if not found.
         4.  Calls `node.check_version()` to validate the tool version.
         5.  Caches version results to avoid re-checking the same executable

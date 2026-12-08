@@ -324,6 +324,86 @@ def test_no_divider_comments():
     assert not offenders, f"divider comments: {offenders}"
 
 
+# The functions that may change the environment or working directory, each run only in a
+# process of its own. Keyed by file and the function's name as written in the source.
+PROCESS_STATE_WRITERS = {
+    ("siliconcompiler/scheduler/schedulernode.py", "SchedulerNode.__set_env"): "node process",
+    ("siliconcompiler/scheduler/schedulernode.py", "SchedulerNode.execute"): "node process",
+    ("siliconcompiler/scheduler/schedulernode.py", "SchedulerNode.run"): "node process",
+    ("siliconcompiler/scheduler/docker.py", "DockerSchedulerNode.run"): "node process",
+    ("siliconcompiler/scheduler/run_node.py", "main"): "sc-node entry point",
+    ("siliconcompiler/apps/smake.py", "main"): "smake entry point",
+    ("siliconcompiler/utils/issue.py", "generate_testcase"): "node process, or sc-issue",
+    # One value for the whole process, the same for every project in it
+    ("siliconcompiler/utils/multiprocessing.py", "MPManager.stop"): "MPManager's own variable",
+    ("siliconcompiler/utils/multiprocessing.py", "MPManager.__serve"): "MPManager's own variable",
+}
+ENVIRON_WRITES = {"update", "clear", "pop", "popitem", "setdefault", "__setitem__",
+                  "__delitem__"}
+OS_WRITES = {"chdir", "fchdir", "putenv", "unsetenv"}
+# Methods that write os.environ for their caller
+WRITING_METHODS = {"__set_env"}
+
+
+def _is_os(node, attr=None):
+    """``node`` is ``os.<attr>``, or ``os`` itself when ``attr`` is None."""
+    if attr is None:
+        return isinstance(node, ast.Name) and node.id == "os"
+    return isinstance(node, ast.Attribute) and node.attr == attr and _is_os(node.value)
+
+
+def _process_state_writes(tree):
+    """(line, enclosing function) of each write to os.environ and each os.chdir in ``tree``."""
+    writes = []
+
+    def visit(node, scope):
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            scope = (*scope, node.name)
+        targets = []
+        if isinstance(node, (ast.Assign, ast.Delete)):
+            targets = node.targets
+        elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+            targets = [node.target]
+        method = node.func if isinstance(node, ast.Call) \
+            and isinstance(node.func, ast.Attribute) else None
+        if any(_is_os(target, "environ")
+               or (isinstance(target, ast.Subscript) and _is_os(target.value, "environ"))
+               for target in targets) \
+                or (method and ((method.attr in ENVIRON_WRITES and _is_os(method.value, "environ"))
+                                or (method.attr in OS_WRITES and _is_os(method.value))
+                                or method.attr in WRITING_METHODS)) \
+                or (isinstance(node, ast.ImportFrom) and node.module == "os"
+                    and any(alias.name in OS_WRITES | {"environ"} for alias in node.names)):
+            writes.append((node.lineno, ".".join(scope)))
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope)
+
+    visit(tree, ())
+    return writes
+
+
+def test_process_state_written_only_in_a_process_of_its_own():
+    """Projects run on threads in one process, so one project's environment or cwd must never
+    become another's; only PROCESS_STATE_WRITERS may change them."""
+    offenders = []
+    found = set()
+    for path in _python_files("siliconcompiler"):
+        name = os.path.relpath(path, docs.sc_root).replace(os.sep, "/")
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for line, scope in _process_state_writes(tree):
+            if (name, scope) in PROCESS_STATE_WRITERS:
+                found.add((name, scope))
+            else:
+                offenders.append(f"{name}:{line} in {scope or '<module>'}")
+    assert not offenders, (
+        "os.environ and the working directory are shared by every project running in this "
+        "process; pass a mapping (env= to a subprocess) or a path instead: "
+        f"{offenders}")
+    assert found == set(PROCESS_STATE_WRITERS), \
+        f"stale PROCESS_STATE_WRITERS entries: {set(PROCESS_STATE_WRITERS) - found}"
+
+
 def test_agents_md_references_resolve(agents):
     """Relative links in AGENTS.md are read on GitHub, where they must resolve."""
     broken = []

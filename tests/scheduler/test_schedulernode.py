@@ -2912,7 +2912,7 @@ def test_get_exe_path(project):
         with node.runtime():
             assert node.get_exe_path() == "this/path"
         get_exe.assert_called_once()
-        set_env.assert_called_once()
+        set_env.assert_not_called()
 
 
 def test_check_version_pass(project):
@@ -2928,7 +2928,7 @@ def test_check_version_pass(project):
             assert node.check_version() == ("thisversion", True)
         get_exe_version.assert_called_once()
         check_exe_version.assert_called_once_with("thisversion")
-        set_env.assert_called_once()
+        set_env.assert_not_called()
 
 
 def test_check_version_fail(project):
@@ -2944,7 +2944,7 @@ def test_check_version_fail(project):
             assert node.check_version() == ("thisversion", False)
         get_exe_version.assert_called_once()
         check_exe_version.assert_called_once_with("thisversion")
-        set_env.assert_called_once()
+        set_env.assert_not_called()
 
 
 def test_check_version_with_version(project):
@@ -2959,7 +2959,7 @@ def test_check_version_with_version(project):
             assert node.check_version("thisversion") == ("thisversion", False)
         get_exe_version.assert_not_called()
         check_exe_version.assert_called_once_with("thisversion")
-        set_env.assert_called_once()
+        set_env.assert_not_called()
 
 
 def test_check_version_nocheck(project):

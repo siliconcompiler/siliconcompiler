@@ -865,6 +865,8 @@ def test_get_exe_version(running_node, monkeypatch, caplog):
 
     assert running_node.project.set('tool', 'builtin', 'task', 'nop', 'exe', 'testexe')
     assert running_node.project.set('tool', 'builtin', 'task', 'nop', 'vswitch', '-version')
+    assert running_node.project.set('tool', 'builtin', 'task', 'nop', 'env', 'CHECK', 'THIS')
+    monkeypatch.delenv("CHECK", raising=False)
 
     def dummy_get_exe(*args, **kwargs):
         return "found/exe"
@@ -872,6 +874,9 @@ def test_get_exe_version(running_node, monkeypatch, caplog):
 
     def dummy_run(cmdlist, **kwargs):
         assert cmdlist == ['found/exe', '-version']
+        # Handed to the tool, not written into this process's environment
+        assert kwargs["env"]["CHECK"] == "THIS"
+        assert "CHECK" not in os.environ
 
         class Ret:
             returncode = 0
@@ -1212,6 +1217,34 @@ def test_get_runtime_environmental_variables_tool_path(running_node, monkeypatch
         assert runtool.get_runtime_environmental_variables() == {
             'PATH': expect_path
         }
+
+
+def test_get_runtime_environmental_variables_tool_path_task_env(running_node, monkeypatch):
+    """A tool path rooted at a variable only the task sets resolves without it in os.environ."""
+    os.makedirs('./toolroot/bin')
+    task = running_node.task
+    task.set_dataroot("toolroot", "$TOOL_ROOT")
+    task.set_path("bin", dataroot="toolroot")
+    task.set("env", "TOOL_ROOT", os.path.abspath("toolroot"))
+
+    monkeypatch.setenv("PATH", "this:path")
+    monkeypatch.delenv("TOOL_ROOT", raising=False)
+
+    with task.runtime(running_node) as runtool:
+        assert runtool.get_runtime_environmental_variables()["PATH"] == \
+            os.path.abspath("toolroot/bin") + os.pathsep + "this:path"
+    assert "TOOL_ROOT" not in os.environ
+
+
+@pytest.mark.skipif(os.name != "nt", reason="variable names are case sensitive off Windows")
+def test_get_runtime_environmental_variables_windows_path_case(running_node):
+    """A task's "Path" replaces PATH, as it does once exported, rather than sitting beside it."""
+    assert running_node.project.set("tool", "builtin", 'task', "nop", 'env', 'Path', 'C:\\tools')
+
+    with running_node.task.runtime(running_node) as runtool:
+        envvars = runtool.get_runtime_environmental_variables()
+    assert envvars["PATH"] == "C:\\tools"
+    assert "Path" not in envvars
 
 
 def test_get_runtime_arguments(running_node):

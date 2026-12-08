@@ -7,7 +7,7 @@ from pathlib import Path
 from siliconcompiler import Project, Design
 
 from siliconcompiler.utils.paths import cwdir, cwdirsafe, builddir, jobdir, workdir, \
-    collectiondir, cachedir, datarootdir, toolcachedir
+    collectiondir, cachedir, datarootdir, toolcachedir, expand_env
 
 
 def test_cwdir():
@@ -154,3 +154,30 @@ def test_cache_areas_are_distinct():
     assert datarootdir(project) != toolcachedir(project)
     assert os.path.dirname(datarootdir(project)) == cachedir(project)
     assert os.path.dirname(toolcachedir(project)) == cachedir(project)
+
+
+@pytest.mark.parametrize("path", [
+    "$EXPAND_VAR/x", "${EXPAND_VAR}/x", "${EXPAND_VAR", "$$EXPAND_VAR", "%EXPAND_VAR%/x",
+    "'$EXPAND_VAR'/x", "$EXPAND_UNSET/x", "~", "~/x", "x/~"])
+def test_expand_env_matches_os_path(monkeypatch, path):
+    """With nothing to override, this platform's os.path expansion is what comes back."""
+    monkeypatch.setenv("EXPAND_VAR", "value")
+    monkeypatch.delenv("EXPAND_UNSET", raising=False)
+    assert expand_env(path, {}) == os.path.expanduser(os.path.expandvars(path))
+
+
+def test_expand_env_overrides_process(monkeypatch):
+    monkeypatch.setenv("EXPAND_VAR", "process")
+    home = "USERPROFILE" if os.name == "nt" else "HOME"
+    env = {"EXPAND_VAR": "project", home: "/project_home"}
+
+    assert expand_env("${EXPAND_VAR}/$EXPAND_VAR", env) == "project/project"
+    assert expand_env("~/x", env) == "/project_home/x"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows only")
+def test_expand_env_windows(monkeypatch):
+    """Names ignore case, and without USERPROFILE ~ is HOMEDRIVE and HOMEPATH."""
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    assert expand_env("%expand_var%", {"Expand_Var": "project"}) == "project"
+    assert expand_env("~/x", {"HOMEDRIVE": "D:", "HOMEPATH": "\\project"}) == "D:\\project/x"

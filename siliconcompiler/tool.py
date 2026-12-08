@@ -37,6 +37,7 @@ from siliconcompiler.schema.utils import trim
 from siliconcompiler import utils, NodeStatus, Flowgraph
 from siliconcompiler import sc_open
 from siliconcompiler.utils import paths
+from siliconcompiler.package import task_environment
 from siliconcompiler.utils.logging import SC_LOG, SC_LOGERROR, SC_CONSOLE_FORCE
 from siliconcompiler.utils.multiprocessing import MPManager, forking
 from siliconcompiler.utils.settings import KeyedSettingsCategory, Setting
@@ -898,7 +899,8 @@ class Task(NamedSchema, PathSchema, DocsSchema):
                               stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT,
                               universal_newlines=True,
-                              cwd=workdir)
+                              cwd=workdir,
+                              env={**os.environ, **self.get_runtime_environmental_variables()})
 
         if proc.returncode != 0:
             self.logger.warning(f"Version check on '{exe_base}' ended with "
@@ -1028,8 +1030,16 @@ class Task(NamedSchema, PathSchema, DocsSchema):
             if license_file:
                 envvars[lic_env] = ':'.join(license_file)
 
+        task_env: Dict[str, str] = {}
+        for env in self.getkeys("env"):
+            value = self.get("env", env)
+            if value is not None:
+                task_env[env] = value
+
         if include_path:
-            path: Optional[str] = self.find_files("path", missing_ok=True)
+            # The tool's path can be rooted at a variable only the task sets
+            with task_environment(task_env):
+                path: Optional[str] = self.find_files("path", missing_ok=True)
 
             envvars["PATH"] = os.getenv("PATH", os.defpath)
 
@@ -1042,11 +1052,12 @@ class Task(NamedSchema, PathSchema, DocsSchema):
                 if val:
                     envvars[var] = val
 
-        # Add task-specific vars
-        for env in self.getkeys("env"):
-            value = self.get("env", env)
-            if value is not None:
-                envvars[env] = value
+        envvars.update(task_env)
+
+        if os.name == "nt":
+            # Names are not case sensitive on Windows, so a task's "Path" replaces PATH,
+            # as it does once os.environ holds them
+            envvars = {key.upper(): value for key, value in envvars.items()}
 
         # A remote run's Python packages, ahead of everything else on the
         # tool's path, where this node's task runs the user's Python: what the
