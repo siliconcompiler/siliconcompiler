@@ -411,7 +411,7 @@
     ]
   },
   "chisel": {
-    "version": "2.1.2",
+    "version": "1.13.2",
     "git-url": "https://github.com/sbt/sbt.git",
     "auto-update": true,
     "docker-prune-dirs": [
