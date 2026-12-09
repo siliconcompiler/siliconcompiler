@@ -256,6 +256,28 @@ def test_openroad_pin_placement(asic_heartbeat):
     assert log.count("Pin out placed at") == 1
 
 
+@pytest.mark.eda
+@pytest.mark.quick
+@pytest.mark.timeout(300)
+def test_openroad_snap_strategy_grid(asic_heartbeat):
+    """ifp_snap_strategy grid snaps a placed component to the manufacturing grid."""
+    component = asic_heartbeat.constraint.component.make_component("snapped")
+    component.set_partname("BUF_X1")
+    # freepdk45's manufacturing grid is 0.005 um, its site 0.19 x 1.4 um
+    component.set_placement(10.002, 10.004)
+    init_floorplan.InitFloorplanTask.find_task(asic_heartbeat).set_openroad_snapstrategy("grid")
+
+    asic_heartbeat.option.add_to("floorplan.init")
+
+    job = asic_heartbeat.run()
+    assert job
+    report = job.find_result(step='floorplan.init', directory=".", filename="floorplan.init.log")
+    with open(report, 'r') as f:
+        location = re.search(r"snapped \(BUF_X1\): FIRM at \((\S+) um, (\S+) um\)", f.read())
+    assert location
+    assert (float(location[1]), float(location[2])) == pytest.approx((10.0, 10.005))
+
+
 @pytest.fixture
 def sky130_heartbeat(heartbeat_design):
     """heartbeat on skywater130, stopped after global placement.

@@ -171,7 +171,7 @@ if { [sc_cfg_exists constraint component] } {
     set place_errors 0
     set sc_snap_strategy [sc_cfg_tool_task_get {var} ifp_snap_strategy]
 
-    if { $sc_snap_strategy == "manufacturing_grid" } {
+    if { $sc_snap_strategy == "grid" } {
         if { [[ord::get_db_tech] hasManufacturingGrid] } {
             set x_grid [[ord::get_db_tech] getManufacturingGrid]
             set y_grid $x_grid

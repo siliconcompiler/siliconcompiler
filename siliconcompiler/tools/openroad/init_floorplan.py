@@ -18,7 +18,9 @@ class InitFloorplanTask(APRTask,
         super().__init__()
 
         self.add_parameter("ifp_snap_strategy", "<none,site,grid>",
-                           "Snapping strategy to use when placing macros.", defvalue="site")
+                           "Snapping strategy to use when placing macros: none places them "
+                           "as given, site snaps their origin to the smallest row site, and "
+                           "grid to the technology's manufacturing grid.", defvalue="site")
         self.add_parameter("assert_all_pins_placed", "bool",
                            "assert that all pins are placed", defvalue=False)
 
