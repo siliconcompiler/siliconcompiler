@@ -359,8 +359,10 @@ proc sc_detailed_route_args { } {
         lappend drt_arguments -top_routing_layer $sc_maxmetal
     }
 
+    # No -save_guide_updates: later steps estimate parasitics from the global_route
+    # guides, and estimate_parasitics -global_routing rejects guides rewritten by
+    # detailed routing (EST-0021).
     lappend drt_arguments \
-        -save_guide_updates \
         -output_drc "reports/checks/${sc_topmodule}.drc.rpt" \
         -verbose 1
 

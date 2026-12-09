@@ -1,7 +1,7 @@
 {
   "openroad": {
     "git-url": "https://github.com/The-OpenROAD-Project/OpenROAD.git",
-    "git-commit": "d0bead11683ea526ab3b0771f1efd90ff1f39fd7",
+    "git-commit": "50ebc8db542e755f28d98475383906acefa3a122",
     "auto-update": true,
     "_comment-drop-pkgs": [
       "The documentation toolchain and the -dev half of the GUI libraries. pandoc,",
