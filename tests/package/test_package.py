@@ -3104,6 +3104,32 @@ def test_dataroot_resolver_registry_above():
     assert DatarootResolver("n", inner, "dataroot://alias").resolve() == os.path.abspath(".")
 
 
+def test_dataroot_resolver_remote_target_own_cache():
+    """An alias of a remote dataroot downloads it once, into the directory a direct
+    lookup of the target uses (issue #5746)."""
+    url = "https://example.com/target.tar.gz"
+    design = Design("demo")
+    design.set_dataroot("target", url, tag="v1")
+    design.set_dataroot("lef", "dataroot://target/lef")
+    design.set_dataroot("lib", "dataroot://target/lib")
+    project = Project(design)
+    project.option.set_cachedir(".")
+
+    def download(resolver):
+        os.makedirs(resolver.cache_path / "lef")
+        os.makedirs(resolver.cache_path / "lib")
+
+    with patch.object(HTTPResolver, "resolve_remote", autospec=True,
+                      side_effect=download) as fetch:
+        lef = design.get_dataroot("lef")
+        lib = design.get_dataroot("lib")
+
+    fetch.assert_called_once()
+    target = HTTPResolver("target", project, url, "v1").cache_path
+    assert lef == str(target / "lef")
+    assert lib == str(target / "lib")
+
+
 def test_dataroot_resolver_resolve_with_file_path(tmp_path):
     """Test DatarootResolver.resolve() with a file:// dataroot."""
     design = Design("testdesign")

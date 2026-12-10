@@ -262,13 +262,13 @@ def test_get_dataroot_not_found():
 ])
 def test_get_dataroot_missing_ok(name, expect):
     """missing_ok returns where a missing dataroot would be, also through a
-    dataroot://, without caching it."""
+    dataroot://, without caching it. The error names the dataroot that is missing."""
     schema = PathSchema()
     schema.set_dataroot("base", "file://missing")
     schema.set_dataroot("sub", "dataroot://base/lib")
 
     assert schema.get_dataroot(name, missing_ok=True) == os.path.abspath(expect)
-    with pytest.raises(FileNotFoundError, match=rf"^Unable to locate '{name}' at "):
+    with pytest.raises(FileNotFoundError, match=r"^Unable to locate 'base' at "):
         schema.get_dataroot(name)
 
 
@@ -281,7 +281,7 @@ def test_get_dataroot_missing_ok_unset_env(monkeypatch, path, name):
     schema.set_dataroot("base", path)
     schema.set_dataroot("sub", "dataroot://base/lib")
 
-    with pytest.raises(ValueError, match=rf"^Unable to resolve '{name}', environment "
+    with pytest.raises(ValueError, match=r"^Unable to resolve 'base', environment "
                                          r"variable not set: SC_TEST_UNSET$"):
         schema.get_dataroot(name, missing_ok=True)
 
