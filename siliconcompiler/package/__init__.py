@@ -1550,8 +1550,11 @@ class DatarootResolver(Resolver):
         path: str = datarootstore.get("dataroot", find_root, "path")
         tag: Optional[str] = datarootstore.get("dataroot", find_root, "tag")
 
+        # Under the target's own name, as a direct lookup would: a remote
+        # resolver names its cache directory after it, so every alias of one
+        # source shares one download
         resolver = Resolver.find_resolver(path)
-        resolver_instance = resolver(self.name, self.schema, path, tag)
+        resolver_instance = resolver(find_root, self.schema, path, tag)
 
         # If the next resolver is also a DatarootResolver, pass the visited set to it
         if isinstance(resolver_instance, DatarootResolver):
