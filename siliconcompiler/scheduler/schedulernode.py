@@ -386,7 +386,7 @@ class SchedulerNode:
             # dashboard sink, etc.) are still attached via fork. Some of those
             # -- notably the dashboard's LogBufferHandler -- write into a
             # manager-backed queue shared with the parent, so a direct child
-            # emit plus the parent's QueueListener dispatch would deliver the
+            # emit plus the parent's own dispatch of it would deliver the
             # same record twice. Drop every inherited handler and install only
             # the QueueHandler; the parent owns all dispatch from here on.
             for handler in list(self.logger.handlers):

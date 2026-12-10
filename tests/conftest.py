@@ -5,6 +5,7 @@ import glob
 import ipaddress
 import re
 import platform
+import queue
 import shutil
 import signal
 import socket
@@ -712,11 +713,25 @@ def disable_mp_process():
             self.exitcode = None
 
         def start(self):
+            # A process of its own would leave this one's logger as it found it.
+            # The node points the project's logger at the run's log queue, and
+            # left like that, every record the run reads goes straight back in.
+            project = self.target.__self__.project
+            handlers = list(project.logger.handlers)
+            console = project._logger_console
+            formatter = console.formatter
             try:
                 self.target(*self.args)
                 self.exitcode = 0
             except SystemExit as e:
                 self.exitcode = e.code
+            finally:
+                for handler in list(project.logger.handlers):
+                    project.logger.removeHandler(handler)
+                for handler in handlers:
+                    project.logger.addHandler(handler)
+                project._logger_console = console
+                console.setFormatter(formatter)
 
         def join(self):
             return
@@ -740,7 +755,10 @@ def disable_mp_process():
             return real_ctx.get_start_method(*args, **kwargs)
 
         def Queue(self, *args, **kwargs):
-            return real_ctx.Queue(*args, **kwargs)
+            # Nodes run in this process, so their records cross no process. A
+            # pipe-backed queue would hand them to this process's feeder thread,
+            # which may not have written them when the run reads the last.
+            return queue.Queue(*args, **kwargs)
 
         def Pipe(self, *args, **kwargs):
             return real_ctx.Pipe(*args, **kwargs)

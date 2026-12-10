@@ -2,6 +2,7 @@ import logging
 import multiprocessing
 import os
 import sys
+import threading
 import time
 import weakref
 
@@ -241,62 +242,31 @@ def test_run_control_c(large_flow, make_tasks, monkeypatch):
         scheduler.run(logging.NullHandler())
 
 
-def test_run_control_c_stops_log_listener_once(large_flow, make_tasks, monkeypatch):
-    '''On KeyboardInterrupt, the QueueListener must be stopped exactly once.
-    Calling stop() twice raises AttributeError once the listener thread has
-    been joined; before this fix the except branch stopped it eagerly and
-    the finally block stopped it again.'''
-    stop_calls = []
+def _fill_log_queue(queue):
+    '''Writes more log records than a pipe holds, the way a node does.
 
-    class FakeQueueListener:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def start(self):
-            pass
-
-        def stop(self):
-            stop_calls.append(True)
-
-    monkeypatch.setattr(taskscheduler_module, "QueueListener", FakeQueueListener)
-
-    scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
-
-    def dummy_loop():
-        raise KeyboardInterrupt
-    monkeypatch.setattr(scheduler, "_TaskScheduler__run_loop", dummy_loop)
-
-    with pytest.raises(SystemExit):
-        scheduler.run(logging.NullHandler())
-
-    assert len(stop_calls) == 1, \
-        f"QueueListener.stop() must be called once, got {len(stop_calls)}"
-
-
-def _flood_log_queue(queue):
-    '''Writes log records the way a node does, then stays alive.
-
-    Real LogRecords rather than raw bytes: the parent's QueueListener handles
-    whatever it reads, and bytes kill its monitor thread instead of exercising
-    the path under test.
-
-    It then sleeps rather than returning, because the node has to still be
-    running when the interrupt arrives -- the listener drains the queue while the
-    run is in progress, so a process that only writes finishes and exits early,
-    leaving nothing for the cleanup to halt. The sleep is bounded so a failing
-    test cannot leave this behind indefinitely.
+    Real LogRecords rather than raw bytes: the scheduler hands whatever it reads
+    to its log handlers.
     '''
     record = logging.LogRecord("node", logging.INFO, __file__, 0,
                                "x" * 5000, None, None)
     for _ in range(200):
         queue.put(record)
+
+
+def _flood_log_queue(queue):
+    '''Fills the log queue, then stays alive so the interrupt finds a node running.
+
+    The sleep is bounded so a failing test cannot leave this behind indefinitely.
+    '''
+    _fill_log_queue(queue)
     time.sleep(120)
 
 
 @pytest.mark.timeout(60)
-def test_run_control_c_halts_node_blocked_on_log_queue(large_flow, make_tasks, monkeypatch):
-    '''An interrupted run leaves no node process alive, since one left blocked writing to the
-    log queue after its only reader stopped would hang interpreter exit.
+def test_run_control_c_halts_node_writing_logs(large_flow, make_tasks, monkeypatch):
+    '''An interrupted run leaves no node process alive: nothing reads the log queue once run()
+    returns, so one still writing to it would block and hang interpreter exit.
     '''
     if get_process_context().get_start_method() != "fork":
         pytest.skip("log queue is only pipe-backed on the fork path")
@@ -308,8 +278,8 @@ def test_run_control_c_halts_node_blocked_on_log_queue(large_flow, make_tasks, m
 
     def dummy_loop():
         filler.start()
-        # Let it get far enough to block on a full pipe before interrupting.
-        time.sleep(2)
+        # Waited on as the run loop does, which reads what it writes.
+        scheduler._TaskScheduler__join(filler, 2)
         raise KeyboardInterrupt
 
     monkeypatch.setattr(scheduler, "_TaskScheduler__run_loop", dummy_loop)
@@ -359,32 +329,81 @@ def test_run_completion_leaves_nodes_untouched(large_flow, make_tasks, monkeypat
     OSError("oserr"),
     RemoteError("remote"),
 ])
-def test_run_log_listener_stop_tolerates_dead_queue(large_flow, make_tasks,
-                                                    monkeypatch, exc):
-    '''If the SyncManager-backed log queue has already gone away by the time
-    the finally block runs (e.g. during an interrupted shutdown), the
-    exceptions that QueueListener.stop()'s sentinel put may raise must not
-    escape run(). The caught set mirrors MPQueueHandler.enqueue.'''
-    class DeadQueueListener:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def start(self):
-            pass
-
-        def stop(self):
+def test_run_tolerates_dead_log_queue(large_flow, make_tasks, monkeypatch, exc):
+    '''A log queue whose manager has gone away, as it can have by the time an interrupted
+    run is torn down, does not make run() raise.'''
+    class DeadQueue:
+        def get_nowait(self):
             raise exc
 
-    monkeypatch.setattr(taskscheduler_module, "QueueListener", DeadQueueListener)
+    scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
+    monkeypatch.setattr(scheduler, "_TaskScheduler__log_queue", DeadQueue())
+    monkeypatch.setattr(scheduler, "_TaskScheduler__run_loop", lambda: None)
+
+    scheduler.run(logging.NullHandler())
+
+
+@pytest.mark.timeout(60)
+def test_run_reads_logs_while_waiting_on_a_node(large_flow, make_tasks, monkeypatch):
+    '''Node records are read while the run waits on a node, so one that queued more than the
+    pipe holds can still exit.'''
+    if get_process_context().get_start_method() != "fork":
+        pytest.skip("log queue is only pipe-backed on the fork path")
+
+    scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
+    node = get_process_context().Process(
+        target=_fill_log_queue, args=(scheduler._TaskScheduler__log_queue,))
+
+    exited = []
+
+    def one_node_loop():
+        node.start()
+        scheduler._TaskScheduler__join(node, 20)
+        exited.append(not node.is_alive())
+
+    class Collect(logging.Handler):
+        def __init__(self):
+            super().__init__()
+            self.records = []
+
+        def emit(self, record):
+            self.records.append(record)
+
+    monkeypatch.setattr(scheduler, "_TaskScheduler__run_loop", one_node_loop)
+    collect = Collect()
+    try:
+        scheduler.run(collect)
+    finally:
+        if node.is_alive():
+            node.kill()
+        node.join(timeout=10)
+
+    assert exited == [True]
+    assert len(collect.records) == 200
+
+
+@pytest.mark.timeout(180)
+def test_run_forks_nodes_with_no_thread_of_its_own(large_flow, make_tasks, monkeypatch):
+    '''No thread the run started is alive when it forks a node: the child inherits the locks
+    such a thread holds, and one holding sys.stdout's hangs the node on exit (issue #5747).'''
+    if get_process_context().get_start_method() != "fork":
+        pytest.skip("nodes are only forked on the fork path")
 
     scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
 
-    def dummy_loop():
-        return None
-    monkeypatch.setattr(scheduler, "_TaskScheduler__run_loop", dummy_loop)
+    before = set(threading.enumerate())
+    started = []
+    fork = os.fork
 
-    # Must not raise.
+    def recording_fork():
+        started.append(set(threading.enumerate()) - before)
+        return fork()
+
+    monkeypatch.setattr(os, "fork", recording_fork)
     scheduler.run(logging.NullHandler())
+
+    assert len(started) == 12
+    assert all(not threads for threads in started), started
 
 
 def _setup_completed_node(scheduler, node, exitcode, *, pipe_has_data=False):
@@ -1164,7 +1183,8 @@ def test_halt_ends_nodes_even_when_a_cancel_fails(large_flow, make_tasks, projec
             raise RuntimeError("scancel exploded")
 
     proc = MagicMock()
-    proc.is_alive.side_effect = [True, False]
+    proc.is_alive.return_value = True
+    proc.terminate.side_effect = lambda: setattr(proc.is_alive, "return_value", False)
 
     scheduler._TaskScheduler__nodes[("elsewhere", "0")] = {
         "name": "elsewhere/0", "node": Node(), "proc": proc}

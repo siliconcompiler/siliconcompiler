@@ -29,7 +29,8 @@ from siliconcompiler import NodeStatus
 from siliconcompiler import Project, Design, Flowgraph, Task
 from siliconcompiler.flowgraph import RuntimeFlowgraph
 from siliconcompiler.tools.builtin import BuiltinTask
-from siliconcompiler.utils.multiprocessing import MPManager, SharedGroup, SharedGroupMember
+from siliconcompiler.utils.multiprocessing import MPManager, SharedGroup, SharedGroupMember, \
+    forking
 from siliconcompiler.utils.paths import builddir
 from siliconcompiler.utils.logging import SCColorLoggerFormatter, SCLoggerFormatter
 
@@ -3192,6 +3193,45 @@ def test_exit_hook_gives_the_terminal_back(painting, monkeypatch):
     assert stopped == [True]
     assert not painting.is_running()
     assert painting._exit_hook is None
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="Windows has no fork")
+def test_fork_waits_for_a_paint_in_progress(fake_console, monkeypatch):
+    """Nothing is forked while the board paints: the child would inherit the locks a paint
+    holds, sys.stdout's among them, and hang on its next write (issue #5747)."""
+    board = _board()
+    painting = threading.Event()
+    painted = threading.Event()
+
+    def update(*args, **kwargs):
+        painting.set()
+        painted.wait(10)
+
+    monkeypatch.setattr(board.live, "start", lambda: None)
+    monkeypatch.setattr(board.live, "update", update)
+
+    def fork():
+        with forking():
+            pid = os.fork()
+        if pid == 0:
+            os._exit(0)
+        os.waitpid(pid, 0)
+
+    board._start_rendering()
+    try:
+        assert painting.wait(10)
+        forker = threading.Thread(target=fork)
+        forker.start()
+        forker.join(0.5)
+        blocked = forker.is_alive()
+        painted.set()
+        forker.join(10)
+    finally:
+        painted.set()
+        board.stop(force=True, dump_log=False)
+
+    assert blocked, "forked part way through a paint"
+    assert not forker.is_alive()
 
 
 def test_publisher_teardown_leaves_the_terminal_alone(local_group, monkeypatch):
