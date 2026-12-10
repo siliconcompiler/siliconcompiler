@@ -92,6 +92,10 @@ class SECTask(KeplerFormalTask):
             self.add_required_key(lib, "asic", "libcornerfileset", corner, delay_model)
             for fileset in lib.get("asic", "libcornerfileset", corner, delay_model):
                 self.add_required_key(lib, "fileset", fileset, "file", "liberty")
+        # the corners above are the first scenario's, which __libcorners() has
+        # already checked exists
+        scenario = list(self.project.constraint.timing.get_scenario().values())[0]
+        self.add_required_key(scenario, "libcorner")
 
         if self.get("var", "reset_port"):
             # Rejected here rather than at write time, so a malformed value is a

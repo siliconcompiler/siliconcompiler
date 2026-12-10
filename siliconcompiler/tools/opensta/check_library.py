@@ -46,6 +46,8 @@ class CheckLibraryTask(OpenSTATask):
         self.add_required_key("asic", "mainlib")
         self.add_required_key("asic", "asiclib")
         self.add_required_key("asic", "delaymodel")
+        for scenario in self.project.constraint.timing.get_scenario().values():
+            self.add_required_key(scenario, "libcorner")
         delay_model = self._get_delaymodel()
         for asiclib in self.project.get("asic", "asiclib"):
             lib = self.project.get_library(asiclib)

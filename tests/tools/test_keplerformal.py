@@ -212,8 +212,8 @@ def test_lecflow_sequential(datadir, netlist, drvs):
 
 @pytest.mark.parametrize("task", [LECTask, SECTask])
 def test_library_keys_required(gcd_design, task):
-    # The libraries and delay model choose the liberty files the task declares, so
-    # changing either must change the node.
+    # The libraries, delay model and first scenario's libcorner choose the liberty
+    # files the task declares, so changing any must change the node (issue #5743).
     proj = ASIC(gcd_design)
     proj.add_fileset("rtl")
     freepdk45_demo(proj)
@@ -230,3 +230,4 @@ def test_library_keys_required(gcd_design, task):
 
     assert "asic,asiclib" in requires, requires
     assert "asic,delaymodel" in requires, requires
+    assert "constraint,timing,scenario,typical,libcorner" in requires, requires
