@@ -69,7 +69,10 @@ foreach scene $sc_scenarios {
                 }
             }
             set lib_files [sc_cfg_get_fileset $lib $lib_filesets liberty]
-        } elseif { $opensta_timing_mode == "fpga" } {
+        } elseif {
+            $opensta_timing_mode == "fpga" &&
+            [sc_cfg_exists library $lib tool opensta liberty_filesets]
+        } {
             foreach lib_fileset [sc_cfg_get library $lib tool opensta liberty_filesets] {
                 lappend lib_files {*}[sc_cfg_get_fileset $lib $lib_fileset liberty]
             }

@@ -342,14 +342,20 @@ def _required(task):
         return node.task.get("require")
 
 
+_SCENARIO = "constraint,timing,scenario,typical"
+
+
 @pytest.mark.parametrize("task,keys", [
-    (timing.TimingTask, ["asic,asiclib", "asic,delaymodel"]),
-    (OpenSTAOpen, ["asic,asiclib", "asic,delaymodel"]),
+    (timing.TimingTask, ["asic,asiclib", "asic,delaymodel", f"{_SCENARIO},libcorner",
+                         f"{_SCENARIO},pexcorner", f"{_SCENARIO},check"]),
+    (OpenSTAOpen, ["asic,asiclib", "asic,delaymodel", f"{_SCENARIO},libcorner",
+                   f"{_SCENARIO},pexcorner", f"{_SCENARIO},check"]),
     (CheckLibraryTask, ["asic,asiclib", "asic,delaymodel", "asic,mainlib",
-                        "library,nangate45,asic,cells,dontuse"])])
+                        "library,nangate45,asic,cells,dontuse", f"{_SCENARIO},libcorner"])])
 def test_asic_library_keys_required(task, keys):
-    # The libraries and delay model choose the liberty files the scripts load, and
-    # check_library also reads every cell list, so changing them must change the node.
+    # The libraries, delay model and scenarios choose the liberty files the scripts
+    # load, and check_library also reads every cell list, so changing them must
+    # change the node (issue #5743).
     requires = _required(task())
 
     for key in keys:
@@ -452,6 +458,9 @@ def test_timing_mode_sdcfileset_is_per_node(tmp_path):
 
     assert "library,test,fileset,nodesdc,file,sdc" in requires, requires
     assert "library,test,fileset,globalsdc,file,sdc" not in requires, requires
+    # which scenarios are timed and which SDC is read follow these (issue #5743)
+    assert "constraint,timing,scenario,testcorner,mode" in requires, requires
+    assert "constraint,timing,mode,func,sdcfileset" in requires, requires
 
 
 @pytest.mark.eda

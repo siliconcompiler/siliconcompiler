@@ -499,8 +499,10 @@ class TimingTask(TimingTaskBase):
                 # carries the value resolved for this node, so reading the global
                 # here would declare files the script does not read and miss the
                 # ones it does.
-                for lib, fileset in mode_obj.get_sdcfileset(step=self.step,
-                                                            index=self.index):
+                sdcfilesets = mode_obj.get_sdcfileset(step=self.step, index=self.index)
+                if sdcfilesets:
+                    self.add_required_key(mode_obj, "sdcfileset")
+                for lib, fileset in sdcfilesets:
                     libobj = self.project.get_library(lib)
                     for fs_lib, fs in self.project.get_filesets(library=libobj,
                                                                 filesets=[fileset]):
@@ -512,6 +514,17 @@ class TimingTask(TimingTaskBase):
         # copied (remote runs).
         self.add_required_key("asic", "asiclib")
         self.add_required_key("asic", "delaymodel")
+
+        # the scenario keys pick the liberty files and parasitics of each scenario,
+        # which scenarios get a power report and, under var timing_mode, which are
+        # timed at all. The optional ones are required only when set: requires_run()
+        # compares the keys of both runs, so a change from unset is still seen.
+        for scenario in self.project.constraint.timing.get_scenario().values():
+            self.add_required_key(scenario, "libcorner")
+            for key in ("pexcorner", "check", "mode"):
+                if scenario.get(key, step=self.step, index=self.index):
+                    self.add_required_key(scenario, key)
+
         delay_model = self._get_delaymodel()
         for asiclib in self.project.get("asic", "asiclib"):
             lib = self.project.get_library(asiclib)
