@@ -2189,19 +2189,23 @@ def test_openroad_cleanup_synth_defaults_do_not_leak_to_repair_timing():
 @pytest.mark.eda
 @pytest.mark.quick
 @pytest.mark.timeout(300)
-@pytest.mark.parametrize("elaborate_first", [True, False])
-def test_openroad_synthesis(asic_gcd, elaborate_first):
-    """SynthesisTask maps RTL from an elaborate node or the filesets, avoiding dont_use cells."""
+@pytest.mark.parametrize("elaborate_first,load_sdcs", [
+    (True, True), (False, True), (False, False)])
+def test_openroad_synthesis(asic_gcd, elaborate_first, load_sdcs):
+    """SynthesisTask maps RTL from an elaborate node or the filesets, avoiding dont_use cells,
+    with or without SDCs (issue #5745)."""
     flow = Flowgraph("testflow")
     flow.node("synthesis", synthesis.SynthesisTask())
     if elaborate_first:
         flow.node("elaborate", elaborate.Elaborate())
         flow.edge("elaborate", "synthesis")
     asic_gcd.set_flow(flow)
+    synthesis.SynthesisTask.find_task(asic_gcd).set_openroad_loadsdcs(load_sdcs)
 
     assert asic_gcd.run()
     assert asic_gcd.history("job0").get("metric", "registers", step="synthesis",
                                         index="0") == 34
+    assert (asic_gcd.find_result("sdc", step="synthesis") is not None) == load_sdcs
 
     with open(asic_gcd.find_result("vg", step="synthesis")) as f:
         netlist = f.read()

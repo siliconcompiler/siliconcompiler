@@ -62,23 +62,6 @@ if { [sc_cfg_tool_task_get var load_sdcs] } {
                 read_sdc -mode $mode sc_empty.sdc
             }
         }
-
-        # Create scenes
-        foreach scene $sc_scenarios {
-            set mode [sc_cfg_get constraint timing scenario $scene mode]
-            if { $mode == {} } {
-                set mode $sc_default_mode
-            }
-            set libs [lsort -unique [dict get $sc_liberty_map $scene]]
-
-            utl::info FLW 10 "Creating scene: $scene"
-            utl::info FLW 11 "  with mode: $mode"
-            utl::info FLW 11 "  with liberty files ([llength $libs]):"
-            foreach lib $libs {
-                utl::info FLW 11 "    $lib"
-            }
-            define_scene $scene -mode $mode -liberty $libs
-        }
     } else {
         if { [file exists "inputs/${sc_topmodule}.sdc"] } {
             set sdc "inputs/${sc_topmodule}.sdc"
@@ -106,5 +89,28 @@ if { [sc_cfg_tool_task_get var load_sdcs] } {
                 lappend sc_sdc_files_read "(generic fallback) $sdc"
             }
         }
+    }
+}
+
+if { [sc_has_sta_mcmm_support] } {
+    foreach scene $sc_scenarios {
+        set libs [lsort -unique [dict get $sc_liberty_map $scene]]
+
+        utl::info FLW 10 "Creating scene: $scene"
+        # Without SDCs no mode was created, so the scene takes the current one
+        set mode_args []
+        if { [sc_cfg_tool_task_get var load_sdcs] } {
+            set mode [sc_cfg_get constraint timing scenario $scene mode]
+            if { $mode == {} } {
+                set mode $sc_default_mode
+            }
+            utl::info FLW 11 "  with mode: $mode"
+            set mode_args [list -mode $mode]
+        }
+        utl::info FLW 11 "  with liberty files ([llength $libs]):"
+        foreach lib $libs {
+            utl::info FLW 11 "    $lib"
+        }
+        define_scene $scene {*}$mode_args -liberty $libs
     }
 }
