@@ -21,7 +21,8 @@ class MacroPlacementTask(APRTask, OpenROADSTAParameter, OpenROADGPLParameter):
 
         self.add_parameter("macro_place_halo", "(float<0.0..>,float<0.0..>)",
                            "macro halo to use when performing automated macro placement "
-                           "([x, y] in microns)", unit="um")
+                           "([x, y] in microns), passed to the placer as a minimum channel "
+                           "between macros of twice the halo", unit="um")
         self.add_parameter("mpl_min_instances", "int<1..>",
                            "minimum number of instances to use while clustering for "
                            "macro placement")
@@ -40,11 +41,9 @@ class MacroPlacementTask(APRTask, OpenROADSTAParameter, OpenROADGPLParameter):
         self.add_parameter("mpl_fence", "(float<0.0..>,float<0.0..>,float<0.0..>,float<0.0..>)",
                            "Defines the global fence bounding box coordinates (llx, lly, urx, ury)",
                            unit="um")
-        self.add_parameter("mpl_bus_planning", "bool",
-                           "Flag to enable bus planning", defvalue=False)
-        self.add_parameter("mpl_target_dead_space", "float",
-                           "Specifies the target dead space percentage, which influences the "
-                           "utilization of standard cell clusters")
+        self.add_parameter("mpl_pin_aware_channels", "bool",
+                           "Flag to trim the channels between macros based on the location of "
+                           "the macro pins, instead of using uniform channels", defvalue=False)
 
         self.add_parameter("mpl_area_weight", "float<0.0..>",
                            "Weight for the area of current floorplan")
@@ -63,14 +62,12 @@ class MacroPlacementTask(APRTask, OpenROADSTAParameter, OpenROADGPLParameter):
                            "Weight for the boundary, or how far the hard macro clusters are from "
                            "boundaries. Note that mixed macro clusters are not pushed, thus not "
                            "considered in this cost.")
-        self.add_parameter("mpl_blockage_weight", "float<0.0..>",
-                           "Weight for the boundary, or how far the hard macro clusters are from "
-                           "boundaries")
         self.add_parameter("mpl_notch_weight", "float<0.0..>",
                            "Weight for the notch, or the existence of dead space that cannot be "
                            "used for placement & routing")
         self.add_parameter("mpl_macro_blockage_weight", "float<0.0..>",
-                           "Weight for macro blockage, or the overlapping instances of the macro")
+                           "Weight for the overlap between clusters with macros and the soft "
+                           "blockages the macro placer generates, such as around IO pins")
 
     def add_openroad_mplconstraints(self, constraints: Union[str, List[str]],
                                     step: Optional[str] = None, index: Optional[str] = None,
@@ -189,29 +186,39 @@ class MacroPlacementTask(APRTask, OpenROADSTAParameter, OpenROADGPLParameter):
         """
         self.set("var", "mpl_fence", (llx, lly, urx, ury), step=step, index=index)
 
-    def set_openroad_mplbusplanning(self, enable: bool,
-                                    step: Optional[str] = None, index: Optional[str] = None):
+    def set_openroad_mplpinawarechannels(self, enable: bool,
+                                         step: Optional[str] = None,
+                                         index: Optional[str] = None):
         """
-        Enables or disables bus planning.
+        Enables or disables trimming the channels between macros based on pin locations.
 
         Args:
-            enable (bool): True to enable, False to disable.
+            enable (bool): True to trim channels by pin location, False for uniform channels.
             step (str, optional): The specific step to apply this configuration to.
             index (str, optional): The specific index to apply this configuration to.
         """
-        self.set("var", "mpl_bus_planning", enable, step=step, index=index)
+        self.set("var", "mpl_pin_aware_channels", enable, step=step, index=index)
+
+    def set_openroad_mplbusplanning(self, enable: bool,
+                                    step: Optional[str] = None, index: Optional[str] = None):
+        """
+        Deprecated: OpenROAD no longer supports bus planning, so this has no effect.
+        """
+        import warnings
+        warnings.warn("set_openroad_mplbusplanning is deprecated and has no effect, "
+                      "OpenROAD no longer supports bus planning",
+                      DeprecationWarning, stacklevel=2)
 
     def set_openroad_mpltargetdeadspace(self, percentage: float,
                                         step: Optional[str] = None, index: Optional[str] = None):
         """
-        Sets the target dead space percentage.
-
-        Args:
-            percentage (float): The target dead space percentage.
-            step (str, optional): The specific step to apply this configuration to.
-            index (str, optional): The specific index to apply this configuration to.
+        Deprecated: OpenROAD no longer supports a target dead space, so this has no effect.
+        The target utilization follows the global placement density.
         """
-        self.set("var", "mpl_target_dead_space", percentage, step=step, index=index)
+        import warnings
+        warnings.warn("set_openroad_mpltargetdeadspace is deprecated and has no effect, "
+                      "OpenROAD no longer supports a target dead space",
+                      DeprecationWarning, stacklevel=2)
 
     def set_openroad_mplareaweight(self, weight: float,
                                    step: Optional[str] = None, index: Optional[str] = None):
@@ -288,14 +295,12 @@ class MacroPlacementTask(APRTask, OpenROADSTAParameter, OpenROADGPLParameter):
     def set_openroad_mplblockageweight(self, weight: float,
                                        step: Optional[str] = None, index: Optional[str] = None):
         """
-        Sets the weight for the blockage cost.
-
-        Args:
-            weight (float): The weight value.
-            step (str, optional): The specific step to apply this configuration to.
-            index (str, optional): The specific index to apply this configuration to.
+        Deprecated: OpenROAD has no blockage weight, so this has no effect.
         """
-        self.set("var", "mpl_blockage_weight", weight, step=step, index=index)
+        import warnings
+        warnings.warn("set_openroad_mplblockageweight is deprecated and has no effect, "
+                      "OpenROAD has no blockage weight",
+                      DeprecationWarning, stacklevel=2)
 
     def set_openroad_mplnotchweight(self, weight: float,
                                     step: Optional[str] = None, index: Optional[str] = None):
@@ -377,9 +382,7 @@ class MacroPlacementTask(APRTask, OpenROADSTAParameter, OpenROADGPLParameter):
             self.add_required_key("var", "mpl_min_aspect_ratio")
         if self.get("var", "mpl_fence") is not None:
             self.add_required_key("var", "mpl_fence")
-        self.add_required_key("var", "mpl_bus_planning")
-        if self.get("var", "mpl_target_dead_space") is not None:
-            self.add_required_key("var", "mpl_target_dead_space")
+        self.add_required_key("var", "mpl_pin_aware_channels")
         if self.get("var", "mpl_area_weight") is not None:
             self.add_required_key("var", "mpl_area_weight")
         if self.get("var", "mpl_outline_weight") is not None:
@@ -392,13 +395,10 @@ class MacroPlacementTask(APRTask, OpenROADSTAParameter, OpenROADGPLParameter):
             self.add_required_key("var", "mpl_fence_weight")
         if self.get("var", "mpl_boundary_weight") is not None:
             self.add_required_key("var", "mpl_boundary_weight")
-        if self.get("var", "mpl_blockage_weight") is not None:
-            self.add_required_key("var", "mpl_blockage_weight")
         if self.get("var", "mpl_notch_weight") is not None:
             self.add_required_key("var", "mpl_notch_weight")
-        # NOTE: mpl_macro_blockage_weight is intentionally not required -- it is not read by
-        # sc_macro_placement.tcl (no matching rtl_macro_placer flag). The parameter is kept for
-        # API compatibility but is currently inert.
+        if self.get("var", "mpl_macro_blockage_weight") is not None:
+            self.add_required_key("var", "mpl_macro_blockage_weight")
 
     def pre_process(self):
         if all([
