@@ -62,12 +62,8 @@ if { [sc_design_has_unplaced_macros] } {
         lappend mpl_args -fence_ux [lindex $mpl_fence 2]
         lappend mpl_args -fence_uy [lindex $mpl_fence 3]
     }
-    if { [sc_cfg_tool_task_get var mpl_bus_planning] } {
-        lappend mpl_args -bus_planning
-    }
-    set mpl_target_dead_space [sc_cfg_tool_task_get var mpl_target_dead_space]
-    if { $mpl_target_dead_space != {} } {
-        lappend mpl_args -target_dead_space $mpl_target_dead_space
+    if { [sc_cfg_tool_task_get var mpl_pin_aware_channels] } {
+        lappend mpl_args -pin_aware_channels
     }
 
     set mpl_area_weight [sc_cfg_tool_task_get var mpl_area_weight]
@@ -98,15 +94,14 @@ if { [sc_design_has_unplaced_macros] } {
     if { $mpl_notch_weight != {} } {
         lappend mpl_args -notch_weight $mpl_notch_weight
     }
-    set mpl_blockage_weight [sc_cfg_tool_task_get var mpl_blockage_weight]
-    if { $mpl_blockage_weight != {} } {
-        lappend mpl_args -blockage_weight $mpl_blockage_weight
+    set mpl_macro_blockage_weight [sc_cfg_tool_task_get var mpl_macro_blockage_weight]
+    if { $mpl_macro_blockage_weight != {} } {
+        lappend mpl_args -soft_blockage_weight $mpl_macro_blockage_weight
     }
 
     set mpl_args [list \
         -report_directory reports/rtlmp \
-        -halo_width $halo_x \
-        -halo_height $halo_y \
+        -min_channel_size [list [expr { 2 * $halo_x }] [expr { 2 * $halo_y }]] \
         -target_util [sc_global_placement_density -exclude_padding] \
         {*}$mpl_args]
 

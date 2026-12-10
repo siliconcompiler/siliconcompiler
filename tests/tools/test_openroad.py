@@ -2319,22 +2319,25 @@ def test_openroad_macro_placement_parameter_mpl_fence():
     assert task.get("var", "mpl_fence") == (0.0, 0.0, 100.0, 100.0)
 
 
-def test_openroad_macro_placement_parameter_mpl_bus_planning():
+def test_openroad_macro_placement_parameter_mpl_pin_aware_channels():
     task = macro_placement.MacroPlacementTask()
-    task.set_openroad_mplbusplanning(True)
-    assert task.get("var", "mpl_bus_planning") is True
-    task.set_openroad_mplbusplanning(False, step='macro_placement', index='1')
-    assert task.get("var", "mpl_bus_planning", step='macro_placement', index='1') is False
-    assert task.get("var", "mpl_bus_planning") is True
+    assert task.get("var", "mpl_pin_aware_channels") is False
+    task.set_openroad_mplpinawarechannels(True)
+    assert task.get("var", "mpl_pin_aware_channels") is True
+    task.set_openroad_mplpinawarechannels(False, step='macro_placement', index='1')
+    assert task.get("var", "mpl_pin_aware_channels", step='macro_placement', index='1') is False
+    assert task.get("var", "mpl_pin_aware_channels") is True
 
 
-def test_openroad_macro_placement_parameter_mpl_target_dead_space():
+@pytest.mark.parametrize("setter,value", [
+    ("set_openroad_mplbusplanning", True),
+    ("set_openroad_mpltargetdeadspace", 0.1),
+    ("set_openroad_mplblockageweight", 0.5)])
+def test_openroad_macro_placement_deprecated_setters(setter, value):
+    """Setters for flags rtl_macro_placer rejects warn and set nothing (issue #5744)."""
     task = macro_placement.MacroPlacementTask()
-    task.set_openroad_mpltargetdeadspace(0.1)
-    assert task.get("var", "mpl_target_dead_space") == 0.1
-    task.set_openroad_mpltargetdeadspace(0.2, step='macro_placement', index='1')
-    assert task.get("var", "mpl_target_dead_space", step='macro_placement', index='1') == 0.2
-    assert task.get("var", "mpl_target_dead_space") == 0.1
+    with pytest.warns(DeprecationWarning, match=f"{setter} is deprecated and has no effect"):
+        getattr(task, setter)(value)
 
 
 def test_openroad_macro_placement_parameter_mpl_area_weight():
@@ -2389,15 +2392,6 @@ def test_openroad_macro_placement_parameter_mpl_boundary_weight():
     task.set_openroad_mplboundaryweight(.7, step='macro_placement', index='1')
     assert task.get("var", "mpl_boundary_weight", step='macro_placement', index='1') == .7
     assert task.get("var", "mpl_boundary_weight") == 0.5
-
-
-def test_openroad_macro_placement_parameter_mpl_blockage_weight():
-    task = macro_placement.MacroPlacementTask()
-    task.set_openroad_mplblockageweight(0.5)
-    assert task.get("var", "mpl_blockage_weight") == 0.5
-    task.set_openroad_mplblockageweight(0.7, step='macro_placement', index='1')
-    assert task.get("var", "mpl_blockage_weight", step='macro_placement', index='1') == 0.7
-    assert task.get("var", "mpl_blockage_weight") == 0.5
 
 
 def test_openroad_macro_placement_parameter_mpl_notch_weight():
