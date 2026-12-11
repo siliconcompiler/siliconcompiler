@@ -124,12 +124,11 @@ def test_run(large_flow, make_tasks):
         assert large_flow.get("record", "status", step=step, index=index) == NodeStatus.SUCCESS
 
 
-def test_log_queue_matches_start_method(large_flow, make_tasks):
-    """The log queue is a plain queue under fork, where a manager queue's inherited connection
-    used from two processes deadlocks the run, and a picklable manager queue otherwise.
+def test_log_queue_matches_start_method():
+    """A node's log queue is a plain queue under fork, where a manager queue's inherited
+    connection used from two processes deadlocks the run, and a picklable manager queue otherwise.
     """
-    scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
-    log_queue = scheduler._TaskScheduler__log_queue
+    log_queue = TaskScheduler._TaskScheduler__new_log_queue()
 
     if get_process_context().get_start_method() == "fork":
         assert type(log_queue).__module__ == "multiprocessing.queues", \
@@ -145,7 +144,7 @@ def test_log_queue_matches_start_method(large_flow, make_tasks):
 @pytest.mark.skipif(
     "fork" not in multiprocessing.get_all_start_methods(),
     reason="fork start method not available on this platform (e.g. Windows)")
-def test_log_queue_is_plain_on_fork(large_flow, make_tasks, monkeypatch):
+def test_log_queue_is_plain_on_fork(monkeypatch):
     """With the fork context forced, a plain non-manager log queue is chosen, which covers the
     fork path where the default start method is not fork (macOS).
     """
@@ -153,8 +152,7 @@ def test_log_queue_is_plain_on_fork(large_flow, make_tasks, monkeypatch):
     monkeypatch.setattr(taskscheduler_module, "get_process_context",
                         lambda: fork_ctx)
 
-    scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
-    log_queue = scheduler._TaskScheduler__log_queue
+    log_queue = TaskScheduler._TaskScheduler__new_log_queue()
 
     assert type(log_queue).__module__ != "multiprocessing.managers", \
         f"fork path must not select a SyncManager proxy queue, " \
@@ -243,6 +241,16 @@ def test_run_control_c(large_flow, make_tasks, monkeypatch):
         scheduler.run(logging.NullHandler())
 
 
+class _Collect(logging.Handler):
+    '''Keeps every record it is handed.'''
+    def __init__(self):
+        super().__init__()
+        self.records = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+
 def _fill_log_queue(queue):
     '''Writes more log records than a pipe holds, the way a node does.
 
@@ -273,7 +281,7 @@ def test_run_control_c_halts_node_writing_logs(large_flow, make_tasks, monkeypat
         pytest.skip("log queue is only pipe-backed on the fork path")
 
     scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
-    queue = scheduler._TaskScheduler__log_queue
+    queue = TaskScheduler._TaskScheduler__new_log_queue()
 
     filler = get_process_context().Process(target=_flood_log_queue, args=(queue,))
 
@@ -285,7 +293,7 @@ def test_run_control_c_halts_node_writing_logs(large_flow, make_tasks, monkeypat
 
     monkeypatch.setattr(scheduler, "_TaskScheduler__run_loop", dummy_loop)
     # Present it the way a launched node appears to the cleanup path.
-    scheduler._TaskScheduler__nodes[("filler", "0")] = {"proc": filler}
+    scheduler._TaskScheduler__nodes[("filler", "0")] = {"proc": filler, "log_queue": queue}
 
     try:
         with pytest.raises(SystemExit):
@@ -338,7 +346,7 @@ def test_run_tolerates_dead_log_queue(large_flow, make_tasks, monkeypatch, exc):
             raise exc
 
     scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
-    monkeypatch.setattr(scheduler, "_TaskScheduler__log_queue", DeadQueue())
+    scheduler._TaskScheduler__nodes[("dead", "0")] = {"proc": None, "log_queue": DeadQueue()}
     monkeypatch.setattr(scheduler, "_TaskScheduler__run_loop", lambda: None)
 
     scheduler.run(logging.NullHandler())
@@ -352,8 +360,9 @@ def test_run_reads_logs_while_waiting_on_a_node(large_flow, make_tasks, monkeypa
         pytest.skip("log queue is only pipe-backed on the fork path")
 
     scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
-    node = get_process_context().Process(
-        target=_fill_log_queue, args=(scheduler._TaskScheduler__log_queue,))
+    queue = TaskScheduler._TaskScheduler__new_log_queue()
+    node = get_process_context().Process(target=_fill_log_queue, args=(queue,))
+    scheduler._TaskScheduler__nodes[("node", "0")] = {"proc": node, "log_queue": queue}
 
     exited = []
 
@@ -362,16 +371,8 @@ def test_run_reads_logs_while_waiting_on_a_node(large_flow, make_tasks, monkeypa
         scheduler._TaskScheduler__join(node, 20)
         exited.append(not node.is_alive())
 
-    class Collect(logging.Handler):
-        def __init__(self):
-            super().__init__()
-            self.records = []
-
-        def emit(self, record):
-            self.records.append(record)
-
     monkeypatch.setattr(scheduler, "_TaskScheduler__run_loop", one_node_loop)
-    collect = Collect()
+    collect = _Collect()
     try:
         scheduler.run(collect)
     finally:
@@ -1199,8 +1200,14 @@ def _stuck_proc():
     '''A node process that ignores terminate() and ends only when killed.'''
     proc = MagicMock()
     proc.is_alive.return_value = True
+    proc.exitcode = None
     proc.join.side_effect = lambda timeout=None: time.sleep(0.01)
-    proc.kill.side_effect = lambda: setattr(proc.is_alive, "return_value", False)
+
+    def kill():
+        proc.is_alive.return_value = False
+        proc.exitcode = -9
+
+    proc.kill.side_effect = kill
     return proc
 
 
@@ -1215,37 +1222,60 @@ def test_halt_reaches_kill_while_records_keep_coming(large_flow, make_tasks, mon
             return record
 
     scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
-    monkeypatch.setattr(scheduler, "_TaskScheduler__log_queue", Endless())
     monkeypatch.setattr(TaskScheduler, "_TaskScheduler__HALT_TIMEOUT", 0.2)
     proc = _stuck_proc()
-    scheduler._TaskScheduler__nodes[("stuck", "0")] = {"name": "stuck/0", "proc": proc}
+    scheduler._TaskScheduler__nodes[("stuck", "0")] = {
+        "name": "stuck/0", "proc": proc, "log_queue": Endless()}
 
     assert scheduler.halt() is True
     proc.kill.assert_called_once()
 
 
 @pytest.mark.timeout(30)
-def test_halt_stops_reading_the_queue_once_it_kills(large_flow, make_tasks, monkeypatch):
+def test_halt_stops_reading_only_the_killed_nodes_queue(large_flow, make_tasks, monkeypatch):
     '''A node killed part way through a record leaves a read of the rest waiting forever, so
-    once halt kills one, the queue is not read again and later nodes get a new one.'''
-    class Queue:
+    halt stops reading its queue before killing it, and goes on reading the other nodes'.'''
+    stuck = _stuck_proc()
+
+    class StuckQueue:
         def get_nowait(self):
-            assert not proc.kill.called, "read a queue a killed node wrote to"
+            assert not stuck.kill.called, "read the queue of a killed node"
             raise Empty
 
+    class ExitedQueue:
+        '''What a node that exited on terminate() left behind, read only after the kill.'''
+        records = [logging.LogRecord("node", logging.INFO, __file__, 0, "last", None, None)]
+
+        def get_nowait(self):
+            if not stuck.kill.called or not self.records:
+                raise Empty
+            return self.records.pop()
+
+    exited = MagicMock()
+    exited.is_alive.return_value = True
+    exited.exitcode = None
+
+    def terminate():
+        exited.is_alive.return_value = False
+        exited.exitcode = 1
+
+    exited.terminate.side_effect = terminate
+
     scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
-    old = Queue()
-    monkeypatch.setattr(scheduler, "_TaskScheduler__log_queue", old)
+    collect = _Collect()
+    monkeypatch.setattr(scheduler, "_TaskScheduler__log_handlers", (collect,))
     monkeypatch.setattr(TaskScheduler, "_TaskScheduler__HALT_TIMEOUT", 0.2)
-    proc = _stuck_proc()
-    scheduler._TaskScheduler__nodes[("stuck", "0")] = {"name": "stuck/0", "proc": proc}
+    scheduler._TaskScheduler__nodes[("stuck", "0")] = {
+        "name": "stuck/0", "proc": stuck, "log_queue": StuckQueue()}
+    scheduler._TaskScheduler__nodes[("exited", "0")] = {
+        "name": "exited/0", "proc": exited, "log_queue": ExitedQueue()}
 
     assert scheduler.halt() is True
     # What run() does last.
     scheduler._TaskScheduler__dispatch_logs()
 
-    proc.kill.assert_called_once()
-    assert scheduler._TaskScheduler__log_queue is not old
+    stuck.kill.assert_called_once()
+    assert [record.getMessage() for record in collect.records] == ["last"]
 
 
 class _LaunchRecorder(RunListener):
