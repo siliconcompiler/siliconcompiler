@@ -1278,6 +1278,92 @@ def test_halt_stops_reading_only_the_killed_nodes_queue(large_flow, make_tasks, 
     assert [record.getMessage() for record in collect.records] == ["last"]
 
 
+def test_halt_keeps_the_processes_it_found(large_flow, make_tasks):
+    '''The run loop can reap a node, clearing its process, while another thread halts the
+    run; the halt goes on with the process it found.'''
+    proc = MagicMock()
+    proc.is_alive.return_value = True
+    proc.exitcode = None
+    proc.terminate.side_effect = lambda: setattr(proc.is_alive, "return_value", False)
+    info = {"name": "reaped/0", "proc": proc}
+
+    class Node:
+        def cancel(self):
+            info["proc"] = None
+
+    info["node"] = Node()
+    scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
+    scheduler._TaskScheduler__nodes[("reaped", "0")] = info
+
+    assert scheduler.halt() is True
+    proc.terminate.assert_called_once()
+
+
+@pytest.mark.timeout(30)
+def test_retiring_a_log_queue_waits_for_a_read_in_flight(large_flow, make_tasks):
+    '''A node's log queue is retired only between reads, so no read of it is in flight once
+    it is retired.'''
+    reading = threading.Event()
+    proceed = threading.Event()
+
+    class SlowQueue:
+        def get_nowait(self):
+            reading.set()
+            proceed.wait(10)
+            raise Empty
+
+    scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
+    info = {"name": "node/0", "proc": None, "log_queue": SlowQueue()}
+    scheduler._TaskScheduler__nodes[("node", "0")] = info
+
+    reader = Thread(target=scheduler._TaskScheduler__dispatch_logs)
+    reader.start()
+    assert reading.wait(10)
+    retirer = Thread(target=scheduler._TaskScheduler__retire_log_queue, args=(info,))
+    retirer.start()
+    retirer.join(0.3)
+    waited = retirer.is_alive()
+
+    proceed.set()
+    reader.join(10)
+    retirer.join(10)
+
+    assert waited, "retired a queue while it was being read"
+    assert info["log_queue"] is None
+
+
+@pytest.mark.timeout(30)
+def test_halt_kills_while_a_read_is_stuck(large_flow, make_tasks, monkeypatch):
+    '''A read that never returns, as one of a node that died part way through a record does,
+    does not keep halt from killing a node that ignores terminate().'''
+    reading = threading.Event()
+    release = threading.Event()
+
+    class StuckQueue:
+        def get_nowait(self):
+            reading.set()
+            release.wait(20)
+            raise Empty
+
+    scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
+    monkeypatch.setattr(TaskScheduler, "_TaskScheduler__HALT_TIMEOUT", 0.2)
+    scheduler._TaskScheduler__nodes[("dead", "0")] = {
+        "name": "dead/0", "proc": None, "log_queue": StuckQueue()}
+    reader = Thread(target=scheduler._TaskScheduler__dispatch_logs)
+    reader.start()
+    assert reading.wait(10)
+
+    stuck = _stuck_proc()
+    scheduler._TaskScheduler__nodes[("stuck", "0")] = {
+        "name": "stuck/0", "proc": stuck, "log_queue": None}
+    try:
+        assert scheduler.halt() is True
+        stuck.kill.assert_called_once()
+    finally:
+        release.set()
+        reader.join(10)
+
+
 class _LaunchRecorder(RunListener):
     """Notes, for each node reported started, whether its process had been started."""
     def __init__(self, proc):

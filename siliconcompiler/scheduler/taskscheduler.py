@@ -120,6 +120,10 @@ class TaskScheduler:
         # while this run's own cleanup is ending the same processes.
         self.__halt_lock = threading.Lock()
 
+        # Held while node log queues are read, and to retire one, so that no
+        # read of a queue is in flight once it is retired, and none starts after.
+        self.__log_lock = threading.Lock()
+
         # Set once this run has been told to stop. Read by the run loop, which
         # runs on this thread while cancel() arrives on another, so an Event
         # rather than a plain bool.
@@ -336,27 +340,49 @@ class TaskScheduler:
         """
         from multiprocessing.managers import RemoteError
 
-        nodes = [info for info in (self.__nodes.values() if nodes is None else nodes)
-                 if info.get("log_queue") is not None]
-        while nodes and (until is None or time.monotonic() < until):
-            for info in list(nodes):
-                proc = info["proc"]
-                if proc is not None and (proc.exitcode or 0) < 0:
-                    # Ended by a signal, maybe part way through writing a record:
-                    # a read would wait forever for the rest of it.
-                    info["log_queue"] = None
-                    nodes.remove(info)
-                    continue
-                try:
-                    record = info["log_queue"].get_nowait()
-                except (queue.Empty, OSError, EOFError, RemoteError):
-                    # Nothing more for now -- or, from a spawn-path queue, ever:
-                    # its manager can be gone by the time an interrupted run is
-                    # torn down.
-                    nodes.remove(info)
-                    continue
-                for handler in self.__log_handlers:
-                    handler.handle(record)
+        # Waits for another thread's reads no longer than this call may take.
+        timeout = -1 if until is None else max(0.0, until - time.monotonic())
+        if not self.__log_lock.acquire(timeout=timeout):
+            return
+        try:
+            nodes = [info for info in (self.__nodes.values() if nodes is None else nodes)
+                     if info.get("log_queue") is not None]
+            while nodes and (until is None or time.monotonic() < until):
+                for info in list(nodes):
+                    proc = info["proc"]
+                    if proc is not None and (proc.exitcode or 0) < 0:
+                        # Ended by a signal, maybe part way through writing a
+                        # record: a read would wait forever for the rest of it.
+                        info["log_queue"] = None
+                        nodes.remove(info)
+                        continue
+                    try:
+                        record = info["log_queue"].get_nowait()
+                    except (queue.Empty, OSError, EOFError, RemoteError):
+                        # Nothing more for now -- or, from a spawn-path queue,
+                        # ever: its manager can be gone by the time an
+                        # interrupted run is torn down.
+                        nodes.remove(info)
+                        continue
+                    for handler in self.__log_handlers:
+                        handler.handle(record)
+        finally:
+            self.__log_lock.release()
+
+    def __retire_log_queue(self, info: Dict[str, Any], timeout: float = -1) -> None:
+        """Stops reading a node's log queue. Once this returns, no read of it is
+        in flight, and none starts.
+
+        Args:
+            info (dict): The node.
+            timeout (float): How long to wait for a read on another thread to
+                finish, -1 for as long as it takes. A read that outlasts it is
+                stuck for good, and the queue is retired without waiting.
+        """
+        locked = self.__log_lock.acquire(timeout=timeout)
+        info["log_queue"] = None
+        if locked:
+            self.__log_lock.release()
 
     @staticmethod
     def halt_all() -> int:
@@ -444,8 +470,13 @@ class TaskScheduler:
         # on waitpid, and one of them loses with ChildProcessError. Whoever
         # arrives second finds nothing running and returns.
         with self.__halt_lock:
-            running = [info for info in self.__nodes.values()
-                       if info.get("proc") is not None and info["proc"].is_alive()]
+            # Each process is taken once, here. On another thread the run loop
+            # can be reaping a node meanwhile, and it clears the node's process.
+            running = []
+            for info in list(self.__nodes.values()):
+                proc = info.get("proc")
+                if proc is not None and proc.is_alive():
+                    running.append((info, proc))
             if not running:
                 return False
 
@@ -453,7 +484,7 @@ class TaskScheduler:
             # elsewhere is not holding it in the process about to be killed --
             # it is only waiting on it -- and killing the waiter is exactly what
             # puts that work out of reach.
-            for info in running:
+            for info, _ in running:
                 node = info.get("node")
                 if node is None:
                     continue
@@ -471,20 +502,19 @@ class TaskScheduler:
             # tool is reparented and nothing ties it to this run any more --
             # there would be nothing left to look it up by.
             leftovers = []
-            for info in running:
-                leftovers.extend(TaskScheduler.__descendants_of(info["proc"]))
+            for _, proc in running:
+                leftovers.extend(TaskScheduler.__descendants_of(proc))
 
-            for info in running:
-                info["proc"].terminate()
+            for _, proc in running:
+                proc.terminate()
 
-            for info in running:
-                proc = info["proc"]
+            for info, proc in running:
                 self.__join(proc, TaskScheduler.__HALT_TIMEOUT)
                 if proc.is_alive():
                     # Killed, it may stop part way through writing a record, and
                     # a read would wait forever for the rest: stop reading it
                     # first. The other nodes' records are still read.
-                    info["log_queue"] = None
+                    self.__retire_log_queue(info, TaskScheduler.__HALT_TIMEOUT)
                     proc.kill()
                     self.__join(proc, TaskScheduler.__HALT_TIMEOUT)
 
@@ -598,7 +628,7 @@ class TaskScheduler:
             if not info["proc"].is_alive():
                 # The rest of what it logged, ahead of what is said about it.
                 self.__dispatch_logs(nodes=[info])
-                info["log_queue"] = None
+                self.__retire_log_queue(info)
 
                 manifest = info["manifest"]
 
