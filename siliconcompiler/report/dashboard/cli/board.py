@@ -35,6 +35,18 @@ from siliconcompiler.report.dashboard.cli.keyboard import Keyboard
 from siliconcompiler import _metadata
 
 
+# Held while this process paints the terminal, and across every fork, so that
+# no fork lands mid-paint. A child inherits each lock as it was at the fork, and
+# one the painting thread held -- rich's, or sys.stdout's own -- is never
+# released there: the child hangs the next time it writes (issue #5747).
+_PAINT_LOCK = threading.RLock()
+
+if hasattr(os, "register_at_fork"):  # absent on Windows, which has no fork
+    os.register_at_fork(before=_PAINT_LOCK.acquire,
+                        after_in_parent=_PAINT_LOCK.release,
+                        after_in_child=_PAINT_LOCK._at_fork_reinit)
+
+
 class View(Enum):
     NORMAL = auto()
     HELP = auto()
@@ -743,50 +755,51 @@ class Board:
         # Wait for rendering to finish
         self.wait()
 
-        # Restore terminal
-        self.live.stop()
+        with _PAINT_LOCK:
+            # Restore terminal
+            self.live.stop()
 
-        # Print final render to avoid losing it
-        if self.live._screen:
+            # Print final render to avoid losing it
+            if self.live._screen:
+                try:
+                    self._console.print(self._get_rendable())
+                except Exception:
+                    pass
+
+            # On a failure teardown (dump_log, which defaults to force), dump the
+            # full retained log buffer to normal-terminal scrollback. The final
+            # frame above only shows the log lines that fit the visible pane; on an
+            # early failure the tail that explains it has usually scrolled past
+            # that window, so reprinting the entire buffer ensures it survives.
+            # This is deliberately skipped for a normal teardown or a Ctrl+C
+            # interrupt: those are not failures and the live view already served
+            # the log.
             try:
-                self._console.print(self._get_rendable())
+                lines = self._log_handler.get_lines() if dump_log else []
+                if lines:
+                    self._console.rule("[bold]Full log")
+                    for line in lines:
+                        try:
+                            # highlight=False keeps rich from recoloring numbers/
+                            # paths inside the line, matching the live log pane
+                            # (which renders each line as a plain table cell).
+                            self._console.print(f"[white]{line}[/]", highlight=False)
+                        except Exception:
+                            # Malformed/unterminated markup in a buffered line must
+                            # not drop it from the dump (that would defeat the whole
+                            # point). Fall back to printing it verbatim as plain
+                            # text with markup disabled.
+                            try:
+                                self._console.print(line, markup=False, highlight=False)
+                            except Exception:
+                                pass
             except Exception:
                 pass
 
-        # On a failure teardown (dump_log, which defaults to force), dump the
-        # full retained log buffer to normal-terminal scrollback. The final
-        # frame above only shows the log lines that fit the visible pane; on an
-        # early failure the tail that explains it has usually scrolled past
-        # that window, so reprinting the entire buffer ensures it survives.
-        # This is deliberately skipped for a normal teardown or a Ctrl+C
-        # interrupt: those are not failures and the live view already served
-        # the log.
-        try:
-            lines = self._log_handler.get_lines() if dump_log else []
-            if lines:
-                self._console.rule("[bold]Full log")
-                for line in lines:
-                    try:
-                        # highlight=False keeps rich from recoloring numbers/
-                        # paths inside the line, matching the live log pane
-                        # (which renders each line as a plain table cell).
-                        self._console.print(f"[white]{line}[/]", highlight=False)
-                    except Exception:
-                        # Malformed/unterminated markup in a buffered line must
-                        # not drop it from the dump (that would defeat the whole
-                        # point). Fall back to printing it verbatim as plain
-                        # text with markup disabled.
-                        try:
-                            self._console.print(line, markup=False, highlight=False)
-                        except Exception:
-                            pass
-        except Exception:
-            pass
-
-        try:
-            self._console.show_cursor()
-        except Exception:
-            pass
+            try:
+                self._console.show_cursor()
+            except Exception:
+                pass
 
         if self._exit_hook is not None:
             self._exit_hook.cancel()
@@ -1170,7 +1183,8 @@ class Board:
                 # refresh here would just paint an empty frame. screen=True
                 # already clears the display on start, and the loop paints real
                 # content as soon as the first render event fires.
-                self.live.start()
+                with _PAINT_LOCK:
+                    self.live.start()
 
             while not check_stop_event():
                 # The render event wakes us for both new log lines and job-data
@@ -1196,7 +1210,9 @@ class Board:
 
                 if data_changed():
                     update_data()
-                self.live.update(self._get_rendable(), refresh=True)
+                rendable = self._get_rendable()
+                with _PAINT_LOCK:
+                    self.live.update(rendable, refresh=True)
 
                 dwell = dwell - (time.time() - now)
                 if dwell > 0:
@@ -1205,10 +1221,12 @@ class Board:
         finally:
             Keyboard.stop()
             update_data()
-            if self.live:
-                self.live.update(self._get_rendable(), refresh=True)
-            else:
-                self._console.print(self._get_rendable())
+            rendable = self._get_rendable()
+            with _PAINT_LOCK:
+                if self.live:
+                    self.live.update(rendable, refresh=True)
+                else:
+                    self._console.print(rendable)
 
     def _ingest_remote(self, jobs, logs, orphaned):
         """

@@ -1,15 +1,15 @@
 import logging
 import pickle
+import queue
 import sys
 import threading
+import time
 import warnings
 import weakref
 
 import os.path
 
 from typing import List, Dict, Tuple, Optional, Callable, Any, Literal, TYPE_CHECKING
-
-from logging.handlers import QueueListener
 
 from siliconcompiler import NodeStatus
 from siliconcompiler import utils
@@ -110,22 +110,8 @@ class TaskScheduler:
 
         self.__runtime_flow = RuntimeFlowgraph.from_project(self.__project)
 
-        # Queue for collecting log records from node worker processes.
-        #
-        # Under the ``fork`` start method (Linux) a worker inherits the parent's
-        # live SyncManager socket connections. A manager-backed queue would then
-        # have the worker's QueueHandler.put() and the parent's
-        # QueueListener.get() drive the *same* inherited connection from two
-        # processes at once, corrupting the manager's framed protocol and
-        # deadlocking every manager proxy (including the dashboard Board and its
-        # lock) on a recv that never returns. A plain pipe-backed queue is
-        # fork-safe (and faster), so use it on the fork path. Spawn cannot
-        # inherit fds and needs the picklable manager queue; it re-connects with
-        # a fresh connection per worker, so it is unaffected.
-        if get_process_context().get_start_method() == "fork":
-            self.__log_queue = get_process_context().Queue()
-        else:
-            self.__log_queue = MPManager.get_manager().Queue()
+        # Where run() sends the records nodes put on their log queues.
+        self.__log_handlers: Tuple[logging.Handler, ...] = ()
 
         self.__nodes: Dict[Tuple[str, str], Dict[str, Any]] = {}
         self.__dwellTime: float = 0.1
@@ -133,6 +119,10 @@ class TaskScheduler:
         # Guards __halt_running_nodes(): halt_all() can arrive on another thread
         # while this run's own cleanup is ending the same processes.
         self.__halt_lock = threading.Lock()
+
+        # Held while node log queues are read, and to retire one, so that no
+        # read of a queue is in flight once it is retired, and none starts after.
+        self.__log_lock = threading.Lock()
 
         # Set once this run has been told to stop. Read by the run loop, which
         # runs on this thread while cancel() arrives on another, so an Event
@@ -177,6 +167,7 @@ class TaskScheduler:
                 "inputs": runtime.get_node_inputs(step, index, record=self.__record),
                 "proc": None,
                 "parent_pipe": None,
+                "log_queue": None,
                 "threads": None,
                 "running": False,
                 "manifest": None,
@@ -209,8 +200,8 @@ class TaskScheduler:
         """
         The main entry point for the task scheduling loop.
 
-        This method sets up a listener to handle logs from child processes,
-        enters the main execution loop, and handles cleanup.
+        This method enters the main execution loop, which also hands the log
+        records of child processes to the run's handlers, and handles cleanup.
 
         Args:
             job_log_handler (logging.FileHandler): The handler for the main job log file.
@@ -220,71 +211,39 @@ class TaskScheduler:
         # nothing needs them until a run actually starts.
         import multiprocessing
 
-        from multiprocessing.managers import RemoteError
-
         # Call this in case this was invoked without __main__
         multiprocessing.freeze_support()
 
-        # Handle logs across threads. The tee handler forwards each record
-        # to any additional handler currently attached to the project's
-        # logger (e.g. the dashboard's log buffer), looked up fresh on every
-        # emit so sinks added or removed mid-run take effect without
-        # listener reconfiguration. It skips the terminal handler since the
-        # listener already dispatches to it directly.
-        extra_console_tee = SCTeeLoggerHandler(self.__logger,
-                                               skip=self.__logger_console_handler)
-        log_listener = QueueListener(self.__log_queue, self.__logger_console_handler,
-                                     extra_console_tee, job_log_handler)
+        # Node records are dispatched by this thread, between its waits on the
+        # nodes (see __join), not by a listener thread. Nodes are forked from
+        # this process, and a child inherits sys.stdout's lock in whatever state
+        # another thread left it: one caught printing leaves it held, and the
+        # child hangs flushing on its way out (issue #5747).
+        #
+        # The tee forwards each record to any additional handler currently
+        # attached to the project's logger (e.g. the dashboard's log buffer),
+        # looked up fresh on every emit so sinks added or removed mid-run take
+        # effect. It skips the terminal handler, which is dispatched to directly.
+        self.__log_handlers = (
+            self.__logger_console_handler,
+            SCTeeLoggerHandler(self.__logger, skip=self.__logger_console_handler),
+            job_log_handler)
         console_format = self.__logger_console_handler.formatter
         file_formatter = job_log_handler.formatter
         self.__logger_console_handler.setFormatter(SCBlankLoggerFormatter())
         job_log_handler.setFormatter(SCBlankColorlessLoggerFormatter())
         self.__logger.removeHandler(job_log_handler)
 
-        log_listener.start()
-
         try:
             self.__run_loop()
         except KeyboardInterrupt:
-            # Defer cleanup to the finally block so the listener is only
-            # stopped once. Calling stop() twice raises AttributeError when
-            # the listener thread has already been joined, and during
-            # shutdown the manager-backed queue may have already gone away.
             sys.exit(0)
         finally:
-            # Before the listener goes away: a node still running would keep
-            # writing into __log_queue after the steps below remove its reader,
-            # block once the pipe filled, and -- not being a daemon -- be joined
-            # without a timeout at interpreter exit. Ending nodes while the
-            # listener is still draining avoids that.
+            # Only an interrupted run has nodes left. Once this returns nothing
+            # reads their records, so one would block when the pipe filled, and
+            # nodes are not daemons: interpreter exit would wait on it forever.
             self.__halt_running_nodes()
-
-            # Cleanup logger. Tolerate the listener already being torn down
-            # or its backing queue being unreachable (the SyncManager may
-            # be gone by now during an interrupted shutdown).
-            try:
-                log_listener.stop()
-            except (AttributeError, OSError, EOFError, BrokenPipeError,
-                    ConnectionResetError, RemoteError):
-                # Mirror the shutdown-error set caught by MPQueueHandler.enqueue:
-                # the QueueListener's sentinel put may fail through any of these
-                # if the SyncManager backing __log_queue has already gone away.
-                pass
-
-            # Release the pipe-backed queue's feeder thread. stop() above ended
-            # the only reader, so records a node process enqueued after the
-            # listener's sentinel stay in the feeder's buffer with nowhere to go:
-            # the feeder blocks writing to a full pipe, and Queue's atexit
-            # finalizer joins that thread with no timeout, so the interpreter can
-            # never exit. Nothing observable is lost -- those records had no
-            # reader left -- but the process does have to be able to exit.
-            # Manager-backed queues are proxies with neither method, hence getattr.
-            if getattr(self.__log_queue, "cancel_join_thread", None):
-                try:
-                    self.__log_queue.cancel_join_thread()
-                    self.__log_queue.close()
-                except (OSError, EOFError, BrokenPipeError, ConnectionResetError):
-                    pass
+            self.__dispatch_logs()
 
             self.__logger_console_handler.setFormatter(console_format)
             job_log_handler.setFormatter(file_formatter)
@@ -304,10 +263,9 @@ class TaskScheduler:
                 # is only half of a cancel, and without this the loop would
                 # start the next ready ones straight over the top of it.
                 #
-                # cancel() has already ended those processes -- which is what
-                # released the join at the bottom of this loop -- so the work
-                # left here is to reap them: __process_completed_nodes() records
-                # each one's status and reports it finished before the loop stops.
+                # cancel() has already ended those processes, so the work left
+                # here is to reap them: __process_completed_nodes() records each
+                # one's status and reports it finished before the loop stops.
                 self.__halt_running_nodes()
                 self.__process_completed_nodes()
                 break
@@ -323,12 +281,108 @@ class TaskScheduler:
                 # Stop execution loop and report error
                 break
 
-            if len(running_nodes) == 1:
-                # if there is only one node running, just join the thread
-                self.__nodes[running_nodes[0]]["proc"].join()
-            elif len(running_nodes) > 1:
-                # if there are more than 1, join the first with a timeout
-                self.__nodes[running_nodes[0]]["proc"].join(timeout=self.__dwellTime)
+            if running_nodes:
+                self.__join(self.__nodes[running_nodes[0]]["proc"], self.__dwellTime)
+
+    @staticmethod
+    def __new_log_queue():
+        """Returns a queue for a node process to send its log records on.
+
+        One per node: a node that ends part way through writing a record leaves
+        the rest of it missing, and only its own queue is then unreadable.
+
+        Under the ``fork`` start method (Linux) a worker inherits the parent's
+        live SyncManager socket connections. A manager-backed queue would then
+        have the worker's QueueHandler.put() and the parent's get() drive the
+        *same* inherited connection from two processes at once, corrupting the
+        manager's framed protocol and deadlocking every manager proxy
+        (including the dashboard Board and its lock) on a recv that never
+        returns. A plain pipe-backed queue is fork-safe (and faster), so use it
+        on the fork path. Spawn cannot inherit fds and needs the picklable
+        manager queue; it re-connects with a fresh connection per worker, so it
+        is unaffected.
+        """
+        if get_process_context().get_start_method() == "fork":
+            return get_process_context().Queue()
+        return MPManager.get_manager().Queue()
+
+    def __join(self, proc, timeout: float) -> None:
+        """Waits up to ``timeout`` seconds for a node process to end, dispatching
+        node log records meanwhile.
+
+        The waits are short because a node whose records go unread blocks once
+        the pipe they cross fills, and cannot exit until they are read. Each
+        batch of records is cut short the same way, so nodes that log faster
+        than this dispatches cannot hold it past its deadline.
+
+        Args:
+            proc: The node's process.
+            timeout (float): How long to wait, in seconds.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            self.__dispatch_logs(until=min(deadline, time.monotonic() + self.__dwellTime))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not proc.is_alive():
+                return
+            proc.join(timeout=min(remaining, self.__dwellTime))
+
+    def __dispatch_logs(self, until: Optional[float] = None,
+                        nodes: Optional[List[Dict[str, Any]]] = None) -> None:
+        """Hands the records nodes have queued to this run's log handlers, a
+        record from each node in turn.
+
+        Args:
+            until (float): A :func:`time.monotonic` time to stop at, leaving the
+                rest for a later call. None reads until the queues are empty,
+                which is only sure to come once nothing is writing to them.
+            nodes (list of dict): The nodes to read from; all of them if None.
+        """
+        from multiprocessing.managers import RemoteError
+
+        # Waits for another thread's reads no longer than this call may take.
+        timeout = -1 if until is None else max(0.0, until - time.monotonic())
+        if not self.__log_lock.acquire(timeout=timeout):
+            return
+        try:
+            nodes = [info for info in (self.__nodes.values() if nodes is None else nodes)
+                     if info.get("log_queue") is not None]
+            while nodes and (until is None or time.monotonic() < until):
+                for info in list(nodes):
+                    proc = info["proc"]
+                    if proc is not None and (proc.exitcode or 0) < 0:
+                        # Ended by a signal, maybe part way through writing a
+                        # record: a read would wait forever for the rest of it.
+                        info["log_queue"] = None
+                        nodes.remove(info)
+                        continue
+                    try:
+                        record = info["log_queue"].get_nowait()
+                    except (queue.Empty, OSError, EOFError, RemoteError):
+                        # Nothing more for now -- or, from a spawn-path queue,
+                        # ever: its manager can be gone by the time an
+                        # interrupted run is torn down.
+                        nodes.remove(info)
+                        continue
+                    for handler in self.__log_handlers:
+                        handler.handle(record)
+        finally:
+            self.__log_lock.release()
+
+    def __retire_log_queue(self, info: Dict[str, Any], timeout: float = -1) -> None:
+        """Stops reading a node's log queue. Once this returns, no read of it is
+        in flight, and none starts.
+
+        Args:
+            info (dict): The node.
+            timeout (float): How long to wait for a read on another thread to
+                finish, -1 for as long as it takes. A read that outlasts it is
+                stuck for good, and the queue is retired without waiting.
+        """
+        locked = self.__log_lock.acquire(timeout=timeout)
+        info["log_queue"] = None
+        if locked:
+            self.__log_lock.release()
 
     @staticmethod
     def halt_all() -> int:
@@ -416,8 +470,13 @@ class TaskScheduler:
         # on waitpid, and one of them loses with ChildProcessError. Whoever
         # arrives second finds nothing running and returns.
         with self.__halt_lock:
-            running = [info for info in self.__nodes.values()
-                       if info.get("proc") is not None and info["proc"].is_alive()]
+            # Each process is taken once, here. On another thread the run loop
+            # can be reaping a node meanwhile, and it clears the node's process.
+            running = []
+            for info in list(self.__nodes.values()):
+                proc = info.get("proc")
+                if proc is not None and proc.is_alive():
+                    running.append((info, proc))
             if not running:
                 return False
 
@@ -425,7 +484,7 @@ class TaskScheduler:
             # elsewhere is not holding it in the process about to be killed --
             # it is only waiting on it -- and killing the waiter is exactly what
             # puts that work out of reach.
-            for info in running:
+            for info, _ in running:
                 node = info.get("node")
                 if node is None:
                     continue
@@ -438,24 +497,26 @@ class TaskScheduler:
                     # running is the deadlock this method exists to prevent.
                     self.__logger.warning(f'Failed to cancel {info["name"]}: {e}')
 
-            running = [info["proc"] for info in running]
-
             # Taken while the nodes are still alive to be asked. A node's tool
             # is its child, not this process's, so once the node is gone the
             # tool is reparented and nothing ties it to this run any more --
             # there would be nothing left to look it up by.
             leftovers = []
-            for proc in running:
+            for _, proc in running:
                 leftovers.extend(TaskScheduler.__descendants_of(proc))
 
-            for proc in running:
+            for _, proc in running:
                 proc.terminate()
 
-            for proc in running:
-                proc.join(timeout=TaskScheduler.__HALT_TIMEOUT)
+            for info, proc in running:
+                self.__join(proc, TaskScheduler.__HALT_TIMEOUT)
                 if proc.is_alive():
+                    # Killed, it may stop part way through writing a record, and
+                    # a read would wait forever for the rest: stop reading it
+                    # first. The other nodes' records are still read.
+                    self.__retire_log_queue(info, TaskScheduler.__HALT_TIMEOUT)
                     proc.kill()
-                    proc.join(timeout=TaskScheduler.__HALT_TIMEOUT)
+                    self.__join(proc, TaskScheduler.__HALT_TIMEOUT)
 
             # Whatever the nodes did not take with them. A node that handled the
             # terminate has already ended its tool, and these calls find nothing;
@@ -565,6 +626,10 @@ class TaskScheduler:
             info = self.__nodes[node]
 
             if not info["proc"].is_alive():
+                # The rest of what it logged, ahead of what is said about it.
+                self.__dispatch_logs(nodes=[info])
+                self.__retire_log_queue(info)
+
                 manifest = info["manifest"]
 
                 self.__logger.debug(f'{info["name"]} is complete merging: {manifest}')
@@ -686,7 +751,8 @@ class TaskScheduler:
         # Start the process
         info["running"] = True
         info["parent_pipe"], pipe = get_process_context().Pipe()
-        info["node"].set_queue(pipe, self.__log_queue)
+        info["log_queue"] = TaskScheduler.__new_log_queue()
+        info["node"].set_queue(pipe, info["log_queue"])
         with forking():
             info["proc"].start()
 

@@ -114,7 +114,7 @@ def test_tee_skips_specified_handler(logger):
 def test_tee_resolves_handlers_dynamically(logger):
     """A handler added to the logger after the tee was constructed must
     still receive forwarded records -- this is the whole point of using a
-    tee rather than passing a static handler list to the QueueListener."""
+    tee rather than giving the scheduler a static handler list."""
     tee = SCTeeLoggerHandler(logger)
 
     a = _Capture()

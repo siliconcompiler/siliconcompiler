@@ -256,8 +256,8 @@ class SCTeeLoggerHandler(logging.Handler):
 
     The handler list is resolved on every emit, so sinks added or removed
     after this handler was created take effect with no reconfiguration.
-    Intended for the QueueListener path so child-process records reach
-    handlers that were added to the logger after the listener was built.
+    Intended for the scheduler's dispatch of node records, so they reach
+    handlers that were added to the logger after the run started.
     """
 
     def __init__(self, logger: logging.Logger, skip: logging.Handler = None):
@@ -269,7 +269,7 @@ class SCTeeLoggerHandler(logging.Handler):
         for handler in list(self._logger.handlers):
             if handler is self._skip or handler is self:
                 # Skip the caller's own pipe handler (typically the one the
-                # QueueListener already dispatches to) and the tee itself
+                # scheduler already dispatches to) and the tee itself
                 # (in case it ever gets attached to the logger it watches,
                 # which would otherwise recurse infinitely).
                 continue

@@ -461,11 +461,10 @@ def get_process_context() -> "BaseContext":
 
     Everywhere else we pin ``spawn``. Note this is deliberately keyed on the
     platform, not on ``"fork" in get_all_start_methods()``: fork *is* available
-    on macOS, but it is unsafe there with threads (SC runs a logging
-    ``QueueListener`` and the dashboard board on threads), which is why CPython
-    itself defaults macOS to ``spawn``. Windows has no fork at all. On those
-    platforms callers must guard scripts with ``if __name__ == "__main__"``, as
-    has always been required.
+    on macOS, but it is unsafe there with threads (SC runs the dashboard board
+    on threads), which is why CPython itself defaults macOS to ``spawn``.
+    Windows has no fork at all. On those platforms callers must guard scripts
+    with ``if __name__ == "__main__"``, as has always been required.
     """
     # Imported here rather than at module scope: multiprocessing and its manager
     # machinery are among the costlier imports in the tree, and nothing needs
@@ -482,16 +481,18 @@ def forking() -> Iterator[None]:
     """Context manager wrapping a deliberate ``fork`` of the current process.
 
     SiliconCompiler pins the ``fork`` start method on Linux (see
-    :func:`get_process_context`) while running a logging ``QueueListener`` and
-    the dashboard board on threads. Every worker launch (and every ``pty.fork``
-    used to run a tool under a pseudo-terminal) therefore trips CPython's "This
-    process is multi-threaded, use of fork()/forkpty() may lead to deadlocks in
-    the child" ``DeprecationWarning`` (emitted by ``os.fork``/``os.forkpty``
-    since Python 3.12). The fork paths are deliberately engineered to be
-    fork-safe (workers fork-then-run carefully; the pty child immediately
-    ``execvp``s), so silence that warning at the point of the fork rather than
-    leaking it onto downstream users' consoles or forcing them to configure a
-    global filter.
+    :func:`get_process_context`) while the dashboard board runs on threads.
+    Every worker launch (and every ``pty.fork`` used to run a tool under a
+    pseudo-terminal) therefore trips CPython's "This process is multi-threaded,
+    use of fork()/forkpty() may lead to deadlocks in the child"
+    ``DeprecationWarning`` (emitted by ``os.fork``/``os.forkpty`` since Python
+    3.12). The deadlock it means is a lock another thread holds at the fork,
+    which nothing in the child releases. SiliconCompiler's threads are kept out
+    of that: node log records are dispatched by the thread that forks, not a
+    listener thread; the board does not paint across a fork; and the pty child
+    immediately ``execvp``s. So silence that warning at the point of the fork
+    rather than leaking it onto downstream users' consoles or forcing them to
+    configure a global filter.
 
     Only the fork-with-threads warning is suppressed; any other warning raised
     while forking still propagates.
