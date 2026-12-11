@@ -659,7 +659,7 @@
   },
   "keplerformal": {
     "git-url": "https://github.com/keplertech/kepler-formal.git",
-    "git-commit": "db2172f42b0990ec8b11d9f5bef7cf5c117d6dd1",
+    "git-commit": "acbb125ed7c6ad399ba5a508eb57d5538c6cd6b2",
     "auto-update": true,
     "docker-drop-pkgs": [
       "clang",
