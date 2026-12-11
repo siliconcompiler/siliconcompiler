@@ -6,13 +6,13 @@
 
 import base64
 import os.path
-import tarfile
 import sys
 
 from io import BytesIO
 
 from siliconcompiler import Project
-from siliconcompiler.utils.collect import collectiondir
+from siliconcompiler.utils import tar_extract_kwargs, tarfile_module
+from siliconcompiler.utils.paths import collectiondir
 
 # Input files as a tarball encoded as base64
 INPUT_FILES = \{% for line in src_file %}
@@ -41,10 +41,17 @@ if __name__ == "__main__":
             "-check_files"
         ])
 
+    # The switches were parsed onto cli_proj; apply them before extracting,
+    # since the collection directory depends on builddir and jobname
+    for keypath in cli_proj.allkeys("option"):
+        param = cli_proj.get("option", *keypath, field=None)
+        if param.is_set():
+            project.set("option", *keypath, param.get())
+
     # Extract input files
     with BytesIO(base64.b64decode(INPUT_FILES.encode())) as fd:
-        with tarfile.open(fileobj=fd, mode='r:gz') as tar:
-            tar.extractall(path=collectiondir(project))
+        with tarfile_module().open(fileobj=fd, mode='r:gz') as tar:
+            tar.extractall(path=collectiondir(project), **tar_extract_kwargs())
 
     if cli_proj.get("cmdarg", "check_files"):
         if project.check_filepaths():
