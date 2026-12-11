@@ -110,22 +110,7 @@ class TaskScheduler:
 
         self.__runtime_flow = RuntimeFlowgraph.from_project(self.__project)
 
-        # Queue for collecting log records from node worker processes.
-        #
-        # Under the ``fork`` start method (Linux) a worker inherits the parent's
-        # live SyncManager socket connections. A manager-backed queue would then
-        # have the worker's QueueHandler.put() and the parent's get() drive the
-        # *same* inherited connection from two processes at once, corrupting the
-        # manager's framed protocol and deadlocking every manager proxy
-        # (including the dashboard Board and its lock) on a recv that never
-        # returns. A plain pipe-backed queue is fork-safe (and faster), so use it
-        # on the fork path. Spawn cannot inherit fds and needs the picklable
-        # manager queue; it re-connects with a fresh connection per worker, so it
-        # is unaffected.
-        if get_process_context().get_start_method() == "fork":
-            self.__log_queue = get_process_context().Queue()
-        else:
-            self.__log_queue = MPManager.get_manager().Queue()
+        self.__log_queue = TaskScheduler.__new_log_queue()
 
         # Where run() sends the records nodes put on __log_queue.
         self.__log_handlers: Tuple[logging.Handler, ...] = ()
@@ -296,12 +281,33 @@ class TaskScheduler:
             if running_nodes:
                 self.__join(self.__nodes[running_nodes[0]]["proc"], self.__dwellTime)
 
+    @staticmethod
+    def __new_log_queue():
+        """Returns a queue for node processes to send their log records on.
+
+        Under the ``fork`` start method (Linux) a worker inherits the parent's
+        live SyncManager socket connections. A manager-backed queue would then
+        have the worker's QueueHandler.put() and the parent's get() drive the
+        *same* inherited connection from two processes at once, corrupting the
+        manager's framed protocol and deadlocking every manager proxy
+        (including the dashboard Board and its lock) on a recv that never
+        returns. A plain pipe-backed queue is fork-safe (and faster), so use it
+        on the fork path. Spawn cannot inherit fds and needs the picklable
+        manager queue; it re-connects with a fresh connection per worker, so it
+        is unaffected.
+        """
+        if get_process_context().get_start_method() == "fork":
+            return get_process_context().Queue()
+        return MPManager.get_manager().Queue()
+
     def __join(self, proc, timeout: float) -> None:
         """Waits up to ``timeout`` seconds for a node process to end, dispatching
         node log records meanwhile.
 
         The waits are short because a node whose records go unread blocks once
-        the pipe they cross fills, and cannot exit until they are read.
+        the pipe they cross fills, and cannot exit until they are read. Each
+        batch of records is cut short the same way, so nodes that log faster
+        than this dispatches cannot hold it past its deadline.
 
         Args:
             proc: The node's process.
@@ -309,17 +315,23 @@ class TaskScheduler:
         """
         deadline = time.monotonic() + timeout
         while True:
-            self.__dispatch_logs()
+            self.__dispatch_logs(until=min(deadline, time.monotonic() + self.__dwellTime))
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not proc.is_alive():
                 return
             proc.join(timeout=min(remaining, self.__dwellTime))
 
-    def __dispatch_logs(self) -> None:
-        """Hands the records nodes have queued so far to this run's log handlers."""
+    def __dispatch_logs(self, until: Optional[float] = None) -> None:
+        """Hands the records nodes have queued to this run's log handlers.
+
+        Args:
+            until (float): A :func:`time.monotonic` time to stop at, leaving the
+                rest for a later call. None reads until the queue is empty, which
+                is only sure to come once nothing is writing to it.
+        """
         from multiprocessing.managers import RemoteError
 
-        while True:
+        while until is None or time.monotonic() < until:
             try:
                 record = self.__log_queue.get_nowait()
             except queue.Empty:
@@ -455,6 +467,11 @@ class TaskScheduler:
             for proc in running:
                 self.__join(proc, TaskScheduler.__HALT_TIMEOUT)
                 if proc.is_alive():
+                    # A node killed part way through writing a record leaves the
+                    # rest of it missing from the queue, and a read would wait
+                    # for it forever. Nothing reads that queue from here on, and
+                    # nodes launched later get one of their own.
+                    self.__log_queue = TaskScheduler.__new_log_queue()
                     proc.kill()
                     self.__join(proc, TaskScheduler.__HALT_TIMEOUT)
 

@@ -9,6 +9,7 @@ import weakref
 import pytest
 
 from multiprocessing.managers import RemoteError
+from queue import Empty
 from threading import Lock, Thread
 from unittest.mock import MagicMock
 
@@ -1192,6 +1193,59 @@ def test_halt_ends_nodes_even_when_a_cancel_fails(large_flow, make_tasks, projec
     assert scheduler.cancel() is True
     proc.terminate.assert_called_once()
     assert "Failed to cancel elsewhere/0: scancel exploded" in caplog.text
+
+
+def _stuck_proc():
+    '''A node process that ignores terminate() and ends only when killed.'''
+    proc = MagicMock()
+    proc.is_alive.return_value = True
+    proc.join.side_effect = lambda timeout=None: time.sleep(0.01)
+    proc.kill.side_effect = lambda: setattr(proc.is_alive, "return_value", False)
+    return proc
+
+
+@pytest.mark.timeout(30)
+def test_halt_reaches_kill_while_records_keep_coming(large_flow, make_tasks, monkeypatch):
+    '''Records arriving faster than they are dispatched do not hold a wait past its deadline,
+    so a node that ignores terminate() is still killed.'''
+    record = logging.LogRecord("node", logging.INFO, __file__, 0, "x", None, None)
+
+    class Endless:
+        def get_nowait(self):
+            return record
+
+    scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
+    monkeypatch.setattr(scheduler, "_TaskScheduler__log_queue", Endless())
+    monkeypatch.setattr(TaskScheduler, "_TaskScheduler__HALT_TIMEOUT", 0.2)
+    proc = _stuck_proc()
+    scheduler._TaskScheduler__nodes[("stuck", "0")] = {"name": "stuck/0", "proc": proc}
+
+    assert scheduler.halt() is True
+    proc.kill.assert_called_once()
+
+
+@pytest.mark.timeout(30)
+def test_halt_stops_reading_the_queue_once_it_kills(large_flow, make_tasks, monkeypatch):
+    '''A node killed part way through a record leaves a read of the rest waiting forever, so
+    once halt kills one, the queue is not read again and later nodes get a new one.'''
+    class Queue:
+        def get_nowait(self):
+            assert not proc.kill.called, "read a queue a killed node wrote to"
+            raise Empty
+
+    scheduler = TaskScheduler(large_flow, make_tasks(large_flow))
+    old = Queue()
+    monkeypatch.setattr(scheduler, "_TaskScheduler__log_queue", old)
+    monkeypatch.setattr(TaskScheduler, "_TaskScheduler__HALT_TIMEOUT", 0.2)
+    proc = _stuck_proc()
+    scheduler._TaskScheduler__nodes[("stuck", "0")] = {"name": "stuck/0", "proc": proc}
+
+    assert scheduler.halt() is True
+    # What run() does last.
+    scheduler._TaskScheduler__dispatch_logs()
+
+    proc.kill.assert_called_once()
+    assert scheduler._TaskScheduler__log_queue is not old
 
 
 class _LaunchRecorder(RunListener):
