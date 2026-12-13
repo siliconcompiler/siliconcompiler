@@ -212,11 +212,22 @@ class FileSetSchema(NamedSchema, PathSchemaBase):
             if isinstance(filename, set):
                 filename = sorted(filename)
             params = []
+            clobbered = set()
             for item in filename:
+                item_clobber = clobber
+                if item_clobber and item is not None:
+                    item_filetype = filetype
+                    if not item_filetype:
+                        ext = utils.get_file_ext(item)
+                        item_filetype = utils.get_default_iomap().get(ext, ext)
+                    if item_filetype in clobbered:
+                        item_clobber = False
+                    else:
+                        clobbered.add(item_filetype)
                 params.extend(
                     self.add_file(
                         item,
-                        clobber=clobber,
+                        clobber=item_clobber,
                         filetype=filetype,
                         dataroot=dataroot))
             return params
