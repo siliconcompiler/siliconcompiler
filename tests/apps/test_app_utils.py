@@ -151,6 +151,22 @@ def test_replay_cfg_setup(monkeypatch, run_cli, gcd_nop_project_run):
     assert os.path.isfile('replay_dir/replay.py')
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Not supported on windows")
+def test_replay_script_runs(monkeypatch, run_cli, gcd_nop_project_run):
+    '''The generated replay.py imports and replays under its own switches (issue #5742).'''
+    gcd_nop_project_run.write_manifest('test.json')
+
+    monkeypatch.setattr('sys.argv',
+                        [replay.__name__, '-cfg', 'test.json', '-file', 'test_replay.sh'])
+    assert replay.main() == 0
+    run_cli(['./test_replay.sh', '-extract_only'])
+
+    run_cli([sys.executable, 'replay/replay.py', '-jobname', 'replayjob', '-builddir', 'build2'])
+
+    assert os.path.isdir('build2/gcd/replayjob/sc_collected_files')
+    assert os.path.isfile('build2/gcd/replayjob/steptwo/0/outputs/gcd.pkg.json')
+
+
 def test_replay_cfg_no_cfg(monkeypatch, gcd_nop_project_run):
     '''Tests that sc generates a replay script.'''
 
