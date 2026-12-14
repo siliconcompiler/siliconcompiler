@@ -886,6 +886,10 @@ class _ManagerSingleton(type):
         the first is still inside ``_init_singleton`` -- which, for
         :class:`MPManager`, spends that time launching a manager process, a
         wide window in which every attribute is still missing.
+
+        If ``_init_singleton`` raises, nothing is registered and the next call
+        tries again, since what failed, such as a fork refused for lack of
+        memory, may since have recovered.
         """
         if not _ManagerSingleton.has_cls(cls):
             with _ManagerSingleton._lock:
@@ -982,15 +986,26 @@ class MPManager(metaclass=_ManagerSingleton):
         self.__rendezvous = None
 
         manager = None
-        address = MPManager._get_manager_address()
-        if address is not None:
-            manager = self.__join(SCSyncManager, address, MPManager.__authkey, hint=False)
-        if manager is None:
-            server = MPManager._address_from_environment()
-            if server is not None:
-                manager = self.__join(SCSyncManager, *server, hint=True)
-        if manager is None:
-            manager = self.__join_terminal(SCSyncManager)
+        try:
+            address = MPManager._get_manager_address()
+            if address is not None:
+                manager = self.__join(SCSyncManager, address, MPManager.__authkey, hint=False)
+            if manager is None:
+                server = MPManager._address_from_environment()
+                if server is not None:
+                    manager = self.__join(SCSyncManager, *server, hint=True)
+            if manager is None:
+                manager = self.__join_terminal(SCSyncManager)
+        except BaseException:
+            # This instance is never registered, so stop() will not close its
+            # log, and each retry would leave another handler and file behind.
+            # Only its own: other handlers on the logger are not its to remove.
+            if self.__handler is not None:
+                self.__logger.removeHandler(self.__handler)
+                self.__handler.close()
+                with contextlib.suppress(OSError):
+                    os.remove(self.__logfile)
+            raise
 
         self.__manager = manager
 
@@ -1039,6 +1054,7 @@ class MPManager(metaclass=_ManagerSingleton):
         # Root logger for the application
         self.__logger = logging.getLogger("siliconcompiler")
         self.__logger.propagate = False
+        self.__handler = None
 
         if self.__ENABLE_LOGGER:
             self.__logger.setLevel(logging.INFO)
@@ -1051,6 +1067,7 @@ class MPManager(metaclass=_ManagerSingleton):
                 handler.setLevel(logging.INFO)
 
                 self.__logger.addHandler(handler)
+                self.__handler = handler
 
                 now_print = self.__start.strftime("%Y-%m-%d %H:%M:%S.%f")
                 self.__logger.info(f"Log started at {now_print}")
@@ -1407,9 +1424,17 @@ class MPManager(metaclass=_ManagerSingleton):
         # (forkserver) that re-imports __main__ and breaks unguarded
         # module-level proj.run() scripts. See get_process_context().
         authkey = os.urandom(MPManager.__AUTHKEY_BYTES)
-        manager = manager_class(authkey=authkey, ctx=get_process_context())
-        with forking():
-            manager.start(initializer=_init_manager_server)
+        ctx = get_process_context()
+        manager = manager_class(authkey=authkey, ctx=ctx)
+        try:
+            with forking():
+                manager.start(initializer=_init_manager_server)
+        except OSError as e:
+            # OSError picks its subclass from the errno, so a BlockingIOError
+            # stays one, and a handler for that class still catches it.
+            raise OSError(e.errno, "SiliconCompiler cannot start its multiprocessing "
+                          f"manager server with the '{ctx.get_start_method()}' start "
+                          f"method: {e.strerror or e}") from e
         # Replaces an address that could not be reached, so that what
         # Project pickles for its workers is this server, not that one.
         MPManager.__address = manager.address

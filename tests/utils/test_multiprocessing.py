@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import gc
 import json
 import logging
@@ -8,11 +9,12 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import warnings
 
-from multiprocessing.managers import RemoteError
+from multiprocessing.managers import BaseManager, RemoteError
 from unittest.mock import patch
 
 import psutil
@@ -1321,6 +1323,35 @@ def test_each_server_has_a_key_of_its_own():
         authkeys.append(authkey)
         MPManager.stop()
     assert authkeys[0] != authkeys[1]
+
+
+@pytest.mark.isolated_manager
+def test_failed_server_start_leaves_nothing_behind(monkeypatch):
+    """A server that cannot start raises an OSError naming it, with no log handler or
+    file left behind, and the next MPManager() tries again (issue #5748)."""
+    monkeypatch.setattr(MPManager, "_MPManager__ENABLE_LOGGER", True)
+    monkeypatch.setattr(tempfile, "tempdir", os.getcwd())
+
+    starts = []
+
+    def start(self, *args, **kwargs):
+        starts.append(self)
+        raise OSError(errno.EAGAIN, os.strerror(errno.EAGAIN))
+
+    monkeypatch.setattr(BaseManager, "start", start)
+
+    logger = logging.getLogger("siliconcompiler")
+    handlers = list(logger.handlers)
+    for attempt in (1, 2):
+        with pytest.raises(BlockingIOError, match="cannot start its multiprocessing manager "
+                                                  "server") as e:
+            MPManager()
+        assert e.value.errno == errno.EAGAIN
+        assert e.value.__cause__.errno == errno.EAGAIN
+        assert len(starts) == attempt
+        assert not _ManagerSingleton.has_cls(MPManager)
+        assert logger.handlers == handlers
+        assert os.listdir("siliconcompiler") == []
 
 
 def test_server_refuses_a_wrong_key():
