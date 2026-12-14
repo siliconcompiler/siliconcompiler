@@ -1,2 +1,2 @@
-gprof2dot==2025.4.14
+gprof2dot==2026.12.5
 openpyxl==3.1.5
