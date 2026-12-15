@@ -654,6 +654,27 @@ def test_add_file_with_clobber(design_with_tmpdir, temp_files):
         assert len(files) == 1
 
 
+@pytest.mark.parametrize('container', [list, tuple, set])
+def test_add_file_collection_with_clobber(design_with_tmpdir, container):
+    """Test add_file with clobber=True retains all files in a collection."""
+    d = design_with_tmpdir
+    with d.active_fileset('rtl'):
+        d.add_file(['old.v', 'old.sdc'])
+        d.add_file(container(['a.v', 'b.v', 'c.v']), clobber=True)
+        assert d.get('fileset', 'rtl', 'file', 'verilog') == ['a.v', 'b.v', 'c.v']
+        assert d.get('fileset', 'rtl', 'file', 'sdc') == ['old.sdc']
+
+
+def test_add_file_mixed_filetypes_with_clobber(design_with_tmpdir):
+    """Test add_file with clobber=True clobbers each inferred filetype once."""
+    d = design_with_tmpdir
+    with d.active_fileset('rtl'):
+        d.add_file(['old.v', 'old.sdc'])
+        d.add_file(['a.v', 'a.sdc', 'b.v', 'b.sdc'], clobber=True)
+        assert d.get('fileset', 'rtl', 'file', 'verilog') == ['a.v', 'b.v']
+        assert d.get('fileset', 'rtl', 'file', 'sdc') == ['a.sdc', 'b.sdc']
+
+
 def test_add_file_empty_list(design_with_tmpdir):
     """Test adding empty list."""
     d = design_with_tmpdir
