@@ -436,8 +436,9 @@ def linkcode_resolve(domain, info):
     try:
         file = inspect.getsourcefile(obj)
         lines = inspect.getsourcelines(obj)
-    except TypeError:
-        # e.g. object is a typing.Union
+    except (TypeError, OSError):
+        # TypeError: e.g. a typing.Union. OSError: no Python source, e.g. a
+        # class a C extension defines, such as sc_leflib.LefParseError.
         return None
 
     path = resolve_codeurl(file)
