@@ -23,7 +23,7 @@
   "surelog": {
     "git-url": "https://github.com/chipsalliance/Surelog.git",
     "git-commit": "v2.2",
-    "auto-update": true,
+    "auto-update": false,
     "_comment-drop-pkgs": [
       "The JRE here runs ANTLR's parser generator at build time only --",
       "install-chisel.sh declares its own JRE, so removing this one does not leave",
@@ -453,9 +453,9 @@
       "graphviz",
       "xdot"
     ],
-    "git-commit": "v0.71",
+    "git-commit": "1813f7b2b32b176b91d6f69c25306a9134320065",
     "version-prefix": "",
-    "auto-update": true,
+    "auto-update": false,
     "docker-drop-pkgs": [
       "clang",
       "clang-18",
@@ -660,7 +660,7 @@
   "keplerformal": {
     "git-url": "https://github.com/keplertech/kepler-formal.git",
     "git-commit": "2cfea3854fee6f09aeba2101d16cb51406cfee44",
-    "auto-update": true,
+    "auto-update": false,
     "docker-drop-pkgs": [
       "clang",
       "clang-18",
