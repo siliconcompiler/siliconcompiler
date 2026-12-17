@@ -8,6 +8,18 @@ The changes in each SiliconCompiler release version are described below. Commit
 version shown in (). Where applicable, the contributors that suggested a given
 feature are shown in [].
 
+SiliconCompiler 0.39.2 (2026-12-17)
+=========================================
+
+**Minor:**
+
+ * Fixed each `dataroot://` alias of a remote source downloading it again into a cache directory of its own.
+
+ * Tools:
+
+  * keplerformal/opensta: fixed an incremental run reusing timing and equivalence results after a timing scenario's library corner, parasitic corner, check or mode changed.
+  * openroad: removed `mpl_bus_planning`, `mpl_target_dead_space` and `mpl_blockage_weight`, which `rtl_macro_placer` rejects, and added `mpl_pin_aware_channels`; fixed every task failing with `load_sdcs` off, an `ifp_snap_strategy` of `grid` snapping nothing, and `mpl_macro_blockage_weight` being ignored.
+
 SiliconCompiler 0.39.1 (2026-12-01)
 =========================================
 
