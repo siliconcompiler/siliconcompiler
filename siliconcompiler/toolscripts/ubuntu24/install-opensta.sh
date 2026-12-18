@@ -77,7 +77,7 @@ git submodule update --init --recursive
 
 mkdir -p build
 cd build
-cmake .. $cmake_args
+cmake .. $cmake_args -DBUILD_TESTS=OFF
 make -j${NPROC:-$(nproc)}
 $SUDO_INSTALL make install
 
