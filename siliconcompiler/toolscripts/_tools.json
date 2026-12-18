@@ -51,8 +51,8 @@
     ]
   },
   "opensta": {
-    "git-url": "https://github.com/parallaxsw/OpenSTA.git",
-    "git-commit": "99c460bc9382c877ee910987abdd2036d0578e95",
+    "git-url": "https://github.com/The-OpenROAD-Project/OpenSTA.git",
+    "git-commit": "cff148051c1ac0eef12cebe16b2bef7ff78ae849",
     "auto-update": true,
     "_comment-prune-dirs": [
       "The archive globs are measured against a build of this image. They",

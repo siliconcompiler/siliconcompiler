@@ -84,7 +84,7 @@ cd build
 # loader can find libtclreadline-*.so (no-op on 22/24 where it's already on the
 # standard path).
 TCLRL_DIR=$(dirname "$(dpkg -L tcl-tclreadline | grep -m1 '/libtclreadline\.so$')")
-cmake .. $cmake_args -DCMAKE_LIBRARY_PATH="$TCLRL_DIR" \
+cmake .. $cmake_args -DBUILD_TESTS=OFF -DCMAKE_LIBRARY_PATH="$TCLRL_DIR" \
     -DCMAKE_INSTALL_RPATH="$TCLRL_DIR" -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
 make -j${NPROC:-$(nproc)}
 $SUDO_INSTALL make install
