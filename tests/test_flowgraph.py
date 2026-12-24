@@ -882,6 +882,33 @@ def test_validate_loop(large_flow, caplog):
         "stepone/2 -> joinone/0" in caplog.text
 
 
+@pytest.mark.parametrize("with_entry", [False, True])
+def test_validate_disconnected_loop(with_entry, caplog):
+    """A cycle can have no path from any entry node."""
+    flow = Flowgraph("testflow")
+    if with_entry:
+        flow.node("start", NOPTask())
+        flow.node("finish", NOPTask())
+        flow.edge("start", "finish")
+    flow.node("a", NOPTask())
+    flow.node("b", NOPTask())
+    flow.edge("a", "b")
+    flow.edge("b", "a")
+
+    assert not flow.validate(logger=logging.getLogger())
+    assert "Loop detected in testflow: a/0 -> b/0 -> a/0" in caplog.text
+
+
+def test_validate_deep_flow():
+    """A valid sequence of steps need not fit in the Python call stack."""
+    flow = Flowgraph("deep")
+    for index in range(1100):
+        flow.node("step", NOPTask(), index=index)
+        if index:
+            flow.edge("step", "step", tail_index=index - 1, head_index=index)
+    assert flow.validate()
+
+
 def test_runtime_init():
     with pytest.raises(ValueError,
                        match=r"^base must a Flowgraph, not: "

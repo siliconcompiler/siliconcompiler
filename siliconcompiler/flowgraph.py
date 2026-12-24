@@ -1,3 +1,4 @@
+from collections import Counter
 import importlib
 import inspect
 import logging
@@ -713,39 +714,21 @@ class Flowgraph(NamedSchema, DocsSchema):
 
         return self.__cache_node_outputs[(step, index)]
 
-    def __find_loops(self, step: str, index: str, path: Optional[List[Tuple[str, str]]] = None) \
-            -> Union[List[Tuple[str, str]], None]:
-        '''
-        Internal helper to search for loops in the graph via depth-first search.
-
-        This method is used by `validate()`.
-
-        Args:
-            step (str): Step name to start/continue from.
-            index (str): Index name to start/continue from.
-            path (list, optional): The current path (nodes in recursion stack).
-                Defaults to None.
-            visited (set, optional): All nodes visited so far (to avoid
-                re-checking branches). Defaults to None.
-
-        Returns:
-            list[tuple(str,str)]: A list of nodes forming a loop, or
-            None if no loop is found from this path.
-        '''
-        if path is None:
-            path = []
-
-        if (step, index) in path:
-            path.append((step, index))
-            return path
-
-        path.append((step, index))
-
-        for ostep, oindex in self.get_node_outputs(step, index):
-            loop_path = self.__find_loops(ostep, oindex, path=path.copy())
-            if loop_path:
-                return loop_path
-
+    @staticmethod
+    def __find_loops(start, outputs, finished):
+        """Return the first loop from start, skipping branches already proved acyclic."""
+        # Keep the active path in insertion order so diagnostics include the entry node.
+        path = {start: iter(outputs[start])}
+        while path:
+            node = next(reversed(path))
+            child = next(path[node], None)
+            if child is None:
+                finished.add(node)
+                path.popitem()
+            elif child in path:
+                return [*path, child]
+            elif child not in finished:
+                path[child] = iter(outputs[child])
         return None
 
     def validate(self, logger: Optional[logging.Logger] = None) -> bool:
@@ -768,21 +751,19 @@ class Flowgraph(NamedSchema, DocsSchema):
 
         error = False
 
-        check_nodes = set()
+        outputs = {node: [] for node in self.get_nodes()}
         for step, index in self.get_nodes():
-            check_nodes.add((step, index))
             input_nodes = self.get_graph_node(step, index).get_input()
-            check_nodes.update(input_nodes)
-
-            for node in set(input_nodes):
-                if input_nodes.count(node) > 1:
+            for node, count in Counter(input_nodes).items():
+                outputs.setdefault(node, []).append((step, index))
+                if count > 1:
                     in_step, in_index = node
                     if logger:
                         logger.error(f'Duplicate edge from {in_step}/{in_index} to '
                                      f'{step}/{index} in the {self.name} flowgraph')
                     error = True
 
-        diff_nodes = check_nodes.difference(self.get_nodes())
+        diff_nodes = outputs.keys() - self.get_nodes()
         if diff_nodes:
             if logger:
                 for step, index in diff_nodes:
@@ -798,14 +779,23 @@ class Flowgraph(NamedSchema, DocsSchema):
                                      f'{self.name} flowgraph')
                     error = True
 
-        # Detect loops
-        for start_step, start_index in self.get_entry_nodes():
-            loop_path = self.__find_loops(start_step, start_index)
-            if loop_path:
-                error = True
-                if logger:
-                    loop_path_str = [f"{step}/{index}" for step, index in loop_path]
-                    logger.error(f"Loop detected in {self.name}: {' -> '.join(loop_path_str)}")
+        # Preserve a diagnostic per entry, then check components with no entry.
+        finished = set()
+        entries = self.get_entry_nodes()
+        for starts in (entries, self.get_nodes()):
+            for start in starts:
+                if start in finished:
+                    continue
+                loop_path = self.__find_loops(start, outputs, finished)
+                if loop_path:
+                    error = True
+                    if logger:
+                        trace = " -> ".join(f"{step}/{index}" for step, index in loop_path)
+                        logger.error(f"Loop detected in {self.name}: {trace}")
+                    if start not in entries:
+                        return False
+            if error:
+                break
 
         return not error
 
