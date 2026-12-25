@@ -1365,48 +1365,49 @@ class RuntimeFlowgraph:
                    prune_nodes=project.option.get_prune())
 
     def __walk_graph(self, node: Tuple[str, str],
-                     path: Optional[List[Tuple[str, str]]] = None,
-                     reverse: Optional[bool] = True) -> Set[Tuple[Tuple[str, str], ...]]:
+                     reverse: Optional[bool] = True) -> Set[Tuple[str, str]]:
         '''
-        Internal helper to recursively walk the graph to find all connected nodes.
+        Internal helper to walk the graph to find all connected nodes.
 
         This walk respects the runtime boundaries (`-from`, `-to`, `-prune`).
 
         Args:
             node (tuple(str,str)): The node to start the walk from.
-            path (list, optional): The path taken so far, used for cycle
-                detection. Defaults to None.
             reverse (bool, optional): If True, walks backwards along inputs.
                 If False, walks forwards along outputs. Defaults to True.
 
         Returns:
-            set[tuple(str,str)]: The set of nodes visited during the walk.
+            set[tuple(str,str)]: The set of nodes on paths reaching a boundary
+                or an already active node.
         '''
-        if node in self.__prune:
-            return set()
-
-        if path is None:
-            path = []
-
-        if node in path:
-            return set(path)
-
-        # Build a fresh path for each branch so siblings don't pollute each other.
-        path = [*path, node]
-        if reverse:
-            if node in self.__from:
-                return set(path)
-        else:
-            if node in self.__to:
-                return set(path)
-
+        boundary = set(self.__from if reverse else self.__to)
+        prune = set(self.__prune)
         nodes = set()
-        if reverse:
-            for input_node in self.__base.get(*node, "input"):
-                nodes.update(self.__walk_graph(input_node, path=path, reverse=reverse))
-        else:
-            for output_node in self.__base.get_node_outputs(*node):
-                nodes.update(self.__walk_graph(output_node, path=path, reverse=reverse))
+        path = set()
+        # Enter/leave frames keep the active path local to each DFS branch.
+        stack = [(node, False)]
+        while stack:
+            current, leaving = stack.pop()
+            if leaving:
+                path.remove(current)
+                continue
+            if current in prune:
+                continue
+            if current in path:
+                nodes.update(path)
+                continue
+            if current in boundary:
+                nodes.update(path)
+                nodes.add(current)
+                continue
+
+            path.add(current)
+            stack.append((current, True))
+            if reverse:
+                neighbors = self.__base.get(*current, "input")
+            else:
+                neighbors = self.__base.get_node_outputs(*current)
+            stack.extend((neighbor, False) for neighbor in reversed(neighbors))
         return nodes
 
     def __compute_graph(self) -> None:
