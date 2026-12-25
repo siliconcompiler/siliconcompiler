@@ -1322,6 +1322,48 @@ def test_unreadable_previous_manifest_reruns_the_node(gcd_design, project_logger
         workdir(second, step="syn", index="0"), "outputs", "a.v"))
 
 
+def test_rerun_status_reads(gcd_nop_project):
+    """Smaller batches must not rescan the remaining successful nodes (#3506)."""
+    project = gcd_nop_project
+    scheduler = Scheduler(project)
+    nodes = list(project.get_flow("nopflow").get_nodes())
+    record = scheduler._Scheduler__record
+    for step, index in nodes:
+        record.set("status", NodeStatus.SUCCESS, step=step, index=index)
+
+    with patch("siliconcompiler.scheduler.scheduler.get_process_context") as context, \
+            patch("siliconcompiler.scheduler.scheduler.utils.get_cores", return_value=4):
+        pool = context.return_value.Pool.return_value.__enter__.return_value
+        pool.map.side_effect = lambda check, tasks: [None] * len(tasks)
+        reads = []
+        for width in (1, 4):
+            project.option.scheduler.set_maxthreads(width)
+            with patch.object(record, "get", wraps=record.get) as get:
+                replay = scheduler._Scheduler__configure_check_run_required()
+                reads.append(get.call_count)
+            assert replay == [(step, "0") for step in ("stepone", "steptwo", "stepthree",
+                                                       "stepfour")]
+        assert reads[0] == reads[1]
+
+
+@pytest.mark.parametrize("width", [1, 2])
+def test_rerun_skips_invalidated_nodes(gcd_nop_project, width):
+    """A reset invalidates downstream checks in this batch and all later batches."""
+    project = gcd_nop_project
+    project.option.scheduler.set_maxthreads(width)
+    scheduler = Scheduler(project)
+    for step, index in project.get_flow("nopflow").get_nodes():
+        project.set("record", "status", NodeStatus.SUCCESS, step=step, index=index)
+
+    with patch("siliconcompiler.scheduler.scheduler.get_process_context") as context, \
+            patch("siliconcompiler.scheduler.scheduler.utils.get_cores", return_value=2):
+        pool = context.return_value.Pool.return_value.__enter__.return_value
+        pool.map.return_value = [SchedulerNodeReset("changed")] + [None] * (width - 1)
+        assert scheduler._Scheduler__configure_check_run_required() == []
+        pool.map.assert_called_once()
+        assert len(pool.map.call_args.args[1]) == width
+
+
 def test_run_required_check_reports_an_unexpected_failure_as_a_rerun(gcd_design):
     """Whatever the check raises, the node is redone -- it is never the run's end."""
     project = _flow_switch_project(gcd_design, "firstflow", "a.v")

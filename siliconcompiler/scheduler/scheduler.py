@@ -10,6 +10,7 @@ import threading
 import os.path
 
 from datetime import datetime
+from itertools import islice
 
 from typing import Final, Iterable, Union, Dict, Optional, Tuple, List, Set, TYPE_CHECKING
 
@@ -1137,24 +1138,11 @@ class Scheduler:
 
         replay: List[Tuple[str, str]] = []
 
-        nodes: List[Tuple[str, str]] = []
-
-        def filter_nodes(nodes: List[Tuple[str, str]]) -> None:
-            for step, index in tuple(nodes):
-                # Only look at successful nodes
-                if self.__record.get("status", step=step, index=index) != NodeStatus.SUCCESS:
-                    nodes.remove((step, index))
-
-        def create_node_group(nodes: List[Tuple[str, str]], size: int) -> List[Tuple[str, str]]:
-            group = []
-            for _ in range(size):
-                if nodes:
-                    group.append(nodes.pop(0))
-            return group
-
-        # Collect initial list of nodes to process
-        for layer_nodes in self.__flow.get_execution_order():
-            nodes.extend(layer_nodes)
+        # Check eligibility lazily: a reset can invalidate later nodes between batches.
+        nodes = ((step, index)
+                 for layer in self.__flow.get_execution_order()
+                 for step, index in layer
+                 if self.__record.get("status", step=step, index=index) == NodeStatus.SUCCESS)
         running_nodes = self.__flow_runtime.get_nodes()
 
         # Determine pool size
@@ -1162,13 +1150,10 @@ class Scheduler:
         pool_size = self.project.option.scheduler.get_maxthreads() or cores
         pool_size = max(1, min(cores, pool_size))
 
-        # Limit based on number of nodes if less than number of cores
-        filter_nodes(nodes)
-        if not nodes:
-            # No nodes left so just return
+        group = list(islice(nodes, pool_size))
+        if not group:
             return []
-
-        pool_size = min(pool_size, len(nodes))
+        pool_size = len(group)
 
         self.__logger.debug(f"Check pool size: {pool_size}")
 
@@ -1179,17 +1164,8 @@ class Scheduler:
         multiprocessing.freeze_support()
 
         with forking(), get_process_context().Pool(pool_size) as pool:
-            while True:
-                # Filter nodes
-                filter_nodes(nodes)
-
-                # Generate a group of nodes to run
-                group = create_node_group(nodes, pool_size)
+            while group:
                 self.__logger.debug(f"Group to check: {group}")
-                if not group:
-                    # Group is empty
-                    break
-
                 tasks = [self.__tasks[(step, index)] for step, index in group]
                 # Suppress excess info messages during checks
                 cur_level = self.project.logger.level
@@ -1229,6 +1205,8 @@ class Scheduler:
                     else:
                         # import old information
                         replay.append(node)
+
+                group = list(islice(nodes, pool_size))
 
         self.__print_status("End - check")
 
