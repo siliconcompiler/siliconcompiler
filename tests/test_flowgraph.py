@@ -909,6 +909,46 @@ def test_validate_deep_flow():
     assert flow.validate()
 
 
+def test_validate_shared_branches_not_revisited(monkeypatch):
+    """A shared successor should be expanded once, not once per path."""
+    flow = Flowgraph("diamond")
+    for name in ("start", "left", "right", "join", "finish", "other"):
+        flow.node(name, NOPTask())
+    for tail, head in (("start", "left"), ("start", "right"),
+                       ("left", "join"), ("right", "join"),
+                       ("other", "join"), ("join", "finish")):
+        flow.edge(tail, head)
+
+    expansions = []
+    find_loops = Flowgraph._Flowgraph__find_loops
+
+    class CountedOutputs(dict):
+        def __getitem__(self, node):
+            expansions.append(node)
+            return super().__getitem__(node)
+
+    def count_expansions(start, outputs, finished):
+        return find_loops(start, CountedOutputs(outputs), finished)
+
+    monkeypatch.setattr(Flowgraph, "_Flowgraph__find_loops", staticmethod(count_expansions))
+    assert flow.validate()
+    assert sorted(expansions) == sorted(flow.get_nodes())
+
+
+def test_validate_disconnected_loop_with_duplicate_edge(caplog):
+    flow = Flowgraph("testflow")
+    for name in ("start", "finish", "a", "b"):
+        flow.node(name, NOPTask())
+    flow.edge("start", "finish")
+    flow.add("finish", "0", "input", ("start", "0"))
+    flow.edge("a", "b")
+    flow.edge("b", "a")
+
+    assert not flow.validate(logger=logging.getLogger())
+    assert "Duplicate edge from start/0 to finish/0" in caplog.text
+    assert "Loop detected in testflow:" in caplog.text
+
+
 def test_runtime_init():
     with pytest.raises(ValueError,
                        match=r"^base must a Flowgraph, not: "

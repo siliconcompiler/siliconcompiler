@@ -782,6 +782,7 @@ class Flowgraph(NamedSchema, DocsSchema):
         # Preserve a diagnostic per entry, then check components with no entry.
         finished = set()
         entries = self.get_entry_nodes()
+        entry_loop = False
         for starts in (entries, self.get_nodes()):
             for start in starts:
                 if start in finished:
@@ -794,7 +795,9 @@ class Flowgraph(NamedSchema, DocsSchema):
                         logger.error(f"Loop detected in {self.name}: {trace}")
                     if start not in entries:
                         return False
-            if error:
+                    entry_loop = True
+            # Other validation errors should not hide an entryless cycle.
+            if entry_loop:
                 break
 
         return not error
