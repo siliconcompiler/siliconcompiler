@@ -949,6 +949,27 @@ def test_validate_disconnected_loop_with_duplicate_edge(caplog):
     assert "Loop detected in testflow:" in caplog.text
 
 
+@pytest.mark.parametrize("linked", [False, True])
+def test_validate_entry_and_entryless_loops(linked, caplog):
+    flow = Flowgraph("testflow")
+    for name in ("entry", "first", "second", "z_a", "z_b"):
+        flow.node(name, NOPTask())
+    flow.edge("entry", "first")
+    flow.edge("first", "second")
+    flow.edge("second", "first")
+    flow.edge("z_a", "z_b")
+    flow.edge("z_b", "z_a")
+    if linked:
+        # The entryless loop can reach the entry-reachable loop, but not vice versa.
+        flow.edge("z_b", "first")
+
+    assert not flow.validate(logger=logging.getLogger())
+    reports = [message for message in caplog.messages if message.startswith("Loop detected")]
+    assert len(reports) == 2
+    assert "entry/0 -> first/0 -> second/0 -> first/0" in reports[0]
+    assert "z_a/0 -> z_b/0 -> z_a/0" in reports[1]
+
+
 def test_runtime_init():
     with pytest.raises(ValueError,
                        match=r"^base must a Flowgraph, not: "

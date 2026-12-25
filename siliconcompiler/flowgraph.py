@@ -716,7 +716,7 @@ class Flowgraph(NamedSchema, DocsSchema):
 
     @staticmethod
     def __find_loops(start, outputs, finished):
-        """Return the first loop from start, skipping branches already proved acyclic."""
+        """Return the first loop from start, skipping finished or excluded branches."""
         # Keep the active path in insertion order so diagnostics include the entry node.
         path = {start: iter(outputs[start])}
         while path:
@@ -783,7 +783,7 @@ class Flowgraph(NamedSchema, DocsSchema):
         finished = set()
         entries = self.get_entry_nodes()
         entry_loop = False
-        for starts in (entries, self.get_nodes()):
+        for entry_scan, starts in ((True, entries), (False, self.get_nodes())):
             for start in starts:
                 if start in finished:
                     continue
@@ -793,12 +793,21 @@ class Flowgraph(NamedSchema, DocsSchema):
                     if logger:
                         trace = " -> ".join(f"{step}/{index}" for step, index in loop_path)
                         logger.error(f"Loop detected in {self.name}: {trace}")
-                    if start not in entries:
+                    if not entry_scan:
                         return False
                     entry_loop = True
-            # Other validation errors should not hide an entryless cycle.
-            if entry_loop:
-                break
+            if entry_scan and entry_loop:
+                # Exclude every node reachable from an entry from the second scan.
+                # These nodes cannot lead to a new entryless cycle. This prevents
+                # rediscovering the entry loop before checking the other components.
+                reachable = set()
+                pending = list(entries)
+                while pending:
+                    node = pending.pop()
+                    if node not in reachable:
+                        reachable.add(node)
+                        pending.extend(outputs[node])
+                finished.update(reachable)
 
         return not error
 
