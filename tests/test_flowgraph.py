@@ -882,6 +882,94 @@ def test_validate_loop(large_flow, caplog):
         "stepone/2 -> joinone/0" in caplog.text
 
 
+@pytest.mark.parametrize("with_entry", [False, True])
+def test_validate_disconnected_loop(with_entry, caplog):
+    """A cycle can have no path from any entry node."""
+    flow = Flowgraph("testflow")
+    if with_entry:
+        flow.node("start", NOPTask())
+        flow.node("finish", NOPTask())
+        flow.edge("start", "finish")
+    flow.node("a", NOPTask())
+    flow.node("b", NOPTask())
+    flow.edge("a", "b")
+    flow.edge("b", "a")
+
+    assert not flow.validate(logger=logging.getLogger())
+    assert "Loop detected in testflow: a/0 -> b/0 -> a/0" in caplog.text
+
+
+def test_validate_deep_flow():
+    """A valid sequence of steps need not fit in the Python call stack."""
+    flow = Flowgraph("deep")
+    for index in range(1100):
+        flow.node("step", NOPTask(), index=index)
+        if index:
+            flow.edge("step", "step", tail_index=index - 1, head_index=index)
+    assert flow.validate()
+
+
+def test_validate_shared_branches_not_revisited(monkeypatch):
+    """A shared successor should be expanded once, not once per path."""
+    flow = Flowgraph("diamond")
+    for name in ("start", "left", "right", "join", "finish", "other"):
+        flow.node(name, NOPTask())
+    for tail, head in (("start", "left"), ("start", "right"),
+                       ("left", "join"), ("right", "join"),
+                       ("other", "join"), ("join", "finish")):
+        flow.edge(tail, head)
+
+    expansions = []
+    find_loops = Flowgraph._Flowgraph__find_loops
+
+    class CountedOutputs(dict):
+        def __getitem__(self, node):
+            expansions.append(node)
+            return super().__getitem__(node)
+
+    def count_expansions(start, outputs, finished):
+        return find_loops(start, CountedOutputs(outputs), finished)
+
+    monkeypatch.setattr(Flowgraph, "_Flowgraph__find_loops", staticmethod(count_expansions))
+    assert flow.validate()
+    assert sorted(expansions) == sorted(flow.get_nodes())
+
+
+def test_validate_disconnected_loop_with_duplicate_edge(caplog):
+    flow = Flowgraph("testflow")
+    for name in ("start", "finish", "a", "b"):
+        flow.node(name, NOPTask())
+    flow.edge("start", "finish")
+    flow.add("finish", "0", "input", ("start", "0"))
+    flow.edge("a", "b")
+    flow.edge("b", "a")
+
+    assert not flow.validate(logger=logging.getLogger())
+    assert "Duplicate edge from start/0 to finish/0" in caplog.text
+    assert "Loop detected in testflow:" in caplog.text
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_validate_entry_and_entryless_loops(linked, caplog):
+    flow = Flowgraph("testflow")
+    for name in ("entry", "first", "second", "z_a", "z_b"):
+        flow.node(name, NOPTask())
+    flow.edge("entry", "first")
+    flow.edge("first", "second")
+    flow.edge("second", "first")
+    flow.edge("z_a", "z_b")
+    flow.edge("z_b", "z_a")
+    if linked:
+        # The entryless loop can reach the entry-reachable loop, but not vice versa.
+        flow.edge("z_b", "first")
+
+    assert not flow.validate(logger=logging.getLogger())
+    reports = [message for message in caplog.messages if message.startswith("Loop detected")]
+    assert len(reports) == 2
+    assert "entry/0 -> first/0 -> second/0 -> first/0" in reports[0]
+    assert "z_a/0 -> z_b/0 -> z_a/0" in reports[1]
+
+
 def test_runtime_init():
     with pytest.raises(ValueError,
                        match=r"^base must a Flowgraph, not: "
