@@ -889,6 +889,25 @@ def test_runtime_init():
         RuntimeFlowgraph(BaseSchema())
 
 
+def test_runtime_deep_chain():
+    """Both runtime graph construction and forward traversal handle deep paths."""
+    depth = 1100
+    flow = Flowgraph("deep_runtime")
+    for index in range(depth):
+        flow.node("step", NOPTask(), index=index)
+        if index:
+            flow.edge("step", "step", tail_index=index - 1, head_index=index)
+
+    runtime = RuntimeFlowgraph(flow)
+    expected = tuple(sorted(("step", str(i)) for i in range(depth)))
+    assert runtime.get_nodes() == expected
+    assert runtime.get_nodes_starting_at("step", 0) == expected
+    assert runtime.get_entry_nodes() == (("step", "0"),)
+    assert runtime.get_exit_nodes() == (("step", str(depth - 1)),)
+    assert runtime.get_execution_order() == tuple((("step", str(i)),) for i in range(depth))
+    assert RuntimeFlowgraph.validate(flow)
+
+
 def test_runtime_nodes_from():
     apr_flow = Flowgraph("apr")
     apr_flow.node("floorplan", NOPTask())
