@@ -270,6 +270,8 @@ Run only part of the flow
 
 A re-run resumes by default: nodes that already completed are reused, so
 restarting from a step re-runs it and everything downstream.
+During normal resume, a tool node in the run is re-executed if a declared
+output is missing, even if its previous run succeeded.
 
 .. code-block:: python
 
