@@ -842,6 +842,43 @@ def test_only_nodes_run_here_share_its_cores(large_flow, make_tasks, elsewhere, 
     assert scheduler.get_running_nodes() == running
 
 
+@pytest.mark.parametrize("elsewhere,maxnodes,running", [
+    (("0", "1", "2"), 3, [("stepone", "0"), ("stepone", "1"), ("stepone", "2")]),
+    (("0", "1", "2"), 2, [("stepone", "0"), ("stepone", "1")]),
+    ((), 3, [("stepone", "0")]),
+    (("1", "2"), 3, [("stepone", "0"), ("stepone", "1"), ("stepone", "2")]),
+    (("0",), 3, [("stepone", "0"), ("stepone", "1")]),
+    (("0", "1", "2"), None, [("stepone", "0")])])
+def test_maxnodes_not_capped_by_local_cores(large_flow, make_tasks, monkeypatch,
+                                            elsewhere, maxnodes, running):
+    '''Explicit maxnodes above the local core count lets non-local nodes run in parallel while
+    local nodes remain bounded by local cores (#5781).'''
+    monkeypatch.setattr(imported_utils, "get_cores", lambda: 1)
+    if maxnodes is not None:
+        large_flow.option.scheduler.set_maxnodes(maxnodes)
+    tasks = make_tasks(large_flow)
+    for index in elsewhere:
+        tasks[("stepone", index)] = _ElsewhereNode(large_flow, "stepone", index)
+    scheduler = TaskScheduler(large_flow, tasks)
+    _mock_all_procs(scheduler, threads=1)
+
+    _launch(scheduler)
+    assert scheduler.get_running_nodes() == running
+
+
+def test_negative_maxnodes_clamps_to_one(large_flow, make_tasks, monkeypatch):
+    '''Legacy manifests with negative maxnodes must still launch one node at a time.'''
+    monkeypatch.setattr(large_flow.option.scheduler, "get_maxnodes", lambda: -1)
+    tasks = make_tasks(large_flow)
+    for index in ("0", "1", "2"):
+        tasks[("stepone", index)] = _ElsewhereNode(large_flow, "stepone", index)
+    scheduler = TaskScheduler(large_flow, tasks)
+    _mock_all_procs(scheduler, threads=1)
+
+    _launch(scheduler)
+    assert scheduler.get_running_nodes() == [("stepone", "0")]
+
+
 # A failed dependency normally disqualifies a node before it ever starts. The
 # option excuses that failure -- read from the node it happened on, never from
 # the node that consumes it -- so the consumer launches and runs on whatever
