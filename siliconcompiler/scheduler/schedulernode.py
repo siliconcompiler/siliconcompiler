@@ -712,8 +712,8 @@ class SchedulerNode:
 
         This method performs a series of checks against the results of a
         previous run (if one exists). It checks for changes in run status,
-        configuration parameters, and input files to decide if the node's
-        task can be skipped.
+        configuration parameters, input files, and the presence of declared
+        tool outputs to decide if the node's task can be skipped.
 
         Returns:
             bool: True if a re-run is required, False otherwise.
@@ -769,6 +769,15 @@ class SchedulerNode:
 
                     self.check_values_changed(previous_node, value_keys.union(path_keys))
                     self.check_files_changed(previous_node, previous_node_time, path_keys)
+
+            if not self.is_builtin:
+                output_dir = os.path.join(self.__workdir, "outputs")
+                missing = sorted(name for name in self.__task.get("output")
+                                 if not os.path.exists(os.path.join(output_dir, name)))
+                if missing:
+                    raise SchedulerNodeReset(
+                        f"Missing outputs from {self.__step}/{self.__index}: "
+                        f"{', '.join(missing)}; rerunning node")
 
     def setup_input_directory(self) -> None:
         """

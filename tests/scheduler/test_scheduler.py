@@ -1281,6 +1281,23 @@ def test_changing_a_declared_output_reruns_the_node(gcd_design):
         assert "a.v" not in outputs, step
 
 
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("remove_output", [False, True])
+def test_resume_checks_declared_output_on_disk(gcd_design, remove_output):
+    first = _run_first_flow(gcd_design)
+    output = Path(workdir(first, step="syn", index="0")) / "outputs" / "a.v"
+    timestamp = output.stat().st_mtime_ns
+    if remove_output:
+        output.unlink()
+
+    second = _flow_switch_project(gcd_design, "firstflow", "a.v")
+    assert second.run()
+
+    assert output.read_text() == "generated\n"
+    if not remove_output:
+        assert output.stat().st_mtime_ns == timestamp
+
+
 def _poison_manifest(path):
     """Rewrites a manifest into one this schema cannot read: a version it does
     not know, holding a parameter type it cannot parse.
