@@ -102,11 +102,10 @@ class TaskScheduler:
 
         self.__max_cores = utils.get_cores()
         self.__max_threads = utils.get_cores()
-        self.__max_parallel_run = self.__project.option.scheduler.get_maxnodes()
-        if not self.__max_parallel_run:
-            self.__max_parallel_run = utils.get_cores()
-        # clip max parallel jobs to 1 <= jobs <= max_cores
-        self.__max_parallel_run = max(1, min(self.__max_parallel_run, self.__max_cores))
+        # Clip to at least 1 for legacy manifests; local nodes stay bounded by __max_cores.
+        self.__max_parallel_run = max(
+            1, self.__project.option.scheduler.get_maxnodes() or utils.get_cores()
+        )
 
         self.__runtime_flow = RuntimeFlowgraph.from_project(self.__project)
 
