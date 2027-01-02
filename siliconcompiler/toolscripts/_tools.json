@@ -52,7 +52,7 @@
   },
   "opensta": {
     "git-url": "https://github.com/The-OpenROAD-Project/OpenSTA.git",
-    "git-commit": "cff148051c1ac0eef12cebe16b2bef7ff78ae849",
+    "git-commit": "11c983c570c942147cd1b2ee112995c60c3be553",
     "auto-update": true,
     "_comment-prune-dirs": [
       "The archive globs are measured against a build of this image. They",
